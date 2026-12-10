@@ -62,7 +62,7 @@ class AccountComments:
         with self.store.connect() as con:
             con.executescript(SCHEMA)
 
-    def start(self, owner, channel_id, account_id):
+    def start(self, owner, channel_id, account_id, *, from_search=False):
         if type(owner) is not int or owner <= 0:
             raise ValueError("Открой мини-приложение от своего аккаунта Telegram.")
         if account_id not in {account["id"] for account in self.app.accounts.summary()}:
@@ -90,6 +90,9 @@ class AccountComments:
             if con.execute("SELECT 1 FROM comment_auto_replies WHERE channel_id=? AND state='sending'",
                            (channel_id,)).fetchone():
                 raise ValueError("Дождись завершения текущей отправки от имени бота.")
+            if from_search and con.execute("SELECT 1 FROM comment_account_cycles WHERE channel_id=?",
+                                           (channel_id,)).fetchone():
+                raise ValueError("Для этого канала уже запускали цикл.")
             started = con.execute("""
                 INSERT OR IGNORE INTO comment_account_cycles
                 (account_id, channel_id, discussion_id, approved_by, next_at, expires_at)
@@ -97,6 +100,33 @@ class AccountComments:
             """, (account_id, channel_id, discussion, owner, now, now + WAIT_LIMIT)).rowcount
             if not started:
                 raise ValueError("Для этого аккаунта и канала уже есть запись в журнале циклов.")
+
+    def enqueue_from_search(self, channels, owner):
+        """Start one personal cycle per already configured search result."""
+        accounts = [a["id"] for a in self.app.accounts.summary() if a["status"] == "ready"]
+        if not accounts:
+            return 0
+        with self.store.connect() as con:
+            eligible = {row[0] for row in con.execute("""
+                SELECT c.chat_id FROM comment_channels c
+                WHERE c.archived=0 AND c.discussion_id<0 AND trim(c.approval) NOT IN ('', 'search')
+                    AND NOT EXISTS (SELECT 1 FROM comment_account_cycles r WHERE r.channel_id=c.chat_id)
+            """)}
+        started = 0
+        for channel in channels:
+            channel_id = int(channel["chat_id"])
+            if channel_id not in eligible:
+                continue
+            eligible.remove(channel_id)
+            try:
+                self.start(owner, channel_id, accounts[started % len(accounts)], from_search=True)
+            except (ValueError, TelegramError) as error:
+                self.store.event("account_comments", f"Цикл поиска для канала {channel_id}: {error}")
+                continue
+            started += 1
+        if started:
+            self.store.event("account_comments", f"Автозапуск: {started} циклов из поиска.")
+        return started
 
     def overview(self):
         accounts = self.app.accounts.summary()

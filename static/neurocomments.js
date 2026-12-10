@@ -4,6 +4,7 @@ let neurocommentsTab = "channels";
 const commentSearches = {
   channels: {topic: "", results: null},
   replies: {topic: "", results: null},
+  personal: {topic: "", results: null, started: null},
 };
 const commentTabs = [["channels", "Площадки"], ["replies", "Автоответы"], ["drafts", "Черновики"],
   ["used", "Использованные каналы"], ["personal", "Циклы аккаунтов"], ["stats", "Переходы"]];
@@ -59,6 +60,7 @@ function commentPersonalCycles(channels, {accounts, cycles}) {
     : '<p class="muted">Пока нет запущенных циклов.</p>';
   return `<section class="card stack"><h2>Запустить цикл личного аккаунта</h2>
     <p>Один цикл на аккаунт и канал. Запуск подтверждает администратор группы обсуждений.</p>${form}</section>
+    ${commentChannelSearch("personal")}
     <section class="card stack"><h2>Статистика аккаунтов</h2>
       ${summary ? `<div class="table-scroll"><table><thead><tr><th>Аккаунт</th><th>Вступления в каналы</th>
       <th>Вступления в обсуждения</th><th>Комментариев</th></tr></thead><tbody>${summary}</tbody></table></div>` : ""}
@@ -126,8 +128,10 @@ function usedCommentChannels(channels) {
 }
 
 function commentChannelSearch(mode) {
-  const {topic, results} = commentSearches[mode];
+  const {topic, results, started} = commentSearches[mode];
   const activate = mode === "replies";
+  const personal = mode === "personal";
+  const action = personal ? "Найти площадки и запустить циклы" : activate ? "Найти и включить автоответы" : "Найти каналы";
   const found = (results || []).map((channel) => `<tr>
     <td><a href="https://t.me/${e(channel.username)}" target="_blank" rel="noopener">${e(channel.title)}</a>
       <span class="secondary">@${e(channel.username)}</span></td>
@@ -142,7 +146,9 @@ function commentChannelSearch(mode) {
     <h2>Поиск каналов по теме</h2>
     <label>Тематика или @username<input name="topic" type="search" minlength="3" maxlength="100" required
       value="${e(topic)}" placeholder="Например, биткоин и криптовалюты"></label>
-    <div class="actions"><button class="btn primary">${activate ? "Найти и включить автоответы" : "Найти каналы"}</button></div>
+    ${personal ? '<p class="muted">Запускаются циклы на подключённых площадках, где у тебя есть права администратора обсуждения.</p>' : ''}
+    <div class="actions"><button class="btn primary">${action}</button></div>
+    ${personal && started != null ? `<p role="status">Запущено циклов — ${fmt(started)}.</p>` : ""}
     ${found ? `<div class="table-scroll"><table><thead><tr><th>Канал</th><th>Описание и источники</th><th>Подписчики</th><th>Посты по теме за 7 дней</th><th>${activate ? "Автоответы" : ""}</th></tr></thead>
       <tbody>${found}</tbody></table></div>` : results ? '<p class="muted">По этой теме не нашлось каналов с обсуждениями.</p>' : ''}
   </form>`;
@@ -289,8 +295,10 @@ document.addEventListener("submit", (event) => {
     if (action === "draft" && !fields.body.trim()) throw new Error("Добавь текст комментария.");
     if (action === "search") {
       const mode = form.dataset.commentSearch;
-      const {channels} = await request("neurocomments/search", {...fields, start_replies: mode === "replies"});
-      commentSearches[mode] = {topic: fields.topic.trim(), results: channels};
+      const {channels, personal_started} = await request("neurocomments/search", {
+        ...fields, start_replies: mode === "replies", start_personal_cycles: mode === "personal",
+      });
+      commentSearches[mode] = {topic: fields.topic.trim(), results: channels, started: personal_started};
       if (state.view === "neurocomments" && neurocommentsTab === mode) await render(false);
       return;
     }

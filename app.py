@@ -615,6 +615,11 @@ class Handler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/account-stats/([1-9][0-9]{0,15})", path)
             if match:
                 return self.response(200, {"restrictions": self.app.account_stats.restrictions(match[1])})
+            match = re.fullmatch(r"/api/account-stats/([1-9][0-9]{0,15})/channels", path)
+            if match:
+                category = parse_qs(parsed.query).get("category", ["written"])[0]
+                items = self.app.account_stats.channel_results(match[1], category)
+                return self.response(200, {"items": items})
             match = re.fullmatch(r"/api/account-stats/([1-9][0-9]{0,15})/(profile|avatar)", path)
             if match:
                 self.app.account_stats.require_purchased(match[1])
@@ -707,11 +712,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not credentials_dir:
                     raise ValueError("Поиск по теме ещё не подключён.")
                 channels = find_channels(client, self.app.proxy_gate, Path(credentials_dir), self.app.data, topic)
-                if data.get("start_replies") is True:
+                started = None
+                if data.get("start_personal_cycles") is True:
+                    started = self.app.account_comments.enqueue_from_search(channels, owner)
+                elif data.get("start_replies") is True:
                     channels = self.app.neurocomments.start_auto_replies_for_results(
                         client, self.app.bot_id, self.app.proxy_gate, channels,
                     )
-                return self.response(200, {"channels": channels})
+                return self.response(200, {"channels": channels, "personal_started": started})
             if path == "/api/neurocomments/generate":
                 self.app.neurocomments.draft_context(data)
                 post = comment_field(data, "context", 3500, "Вставь текст поста, до 3500 символов.")

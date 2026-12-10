@@ -112,6 +112,7 @@ class AccountStats:
                 WHERE p.priority=1 ORDER BY p.updated DESC,p.item_id DESC
             """).fetchall()
             now = time.time()
+            channel_metrics = self.account_channel_summary(con)
             result = []
             for row in rows:
                 item = dict(row)
@@ -133,6 +134,7 @@ class AccountStats:
                 item.update(name=account.get("name") or f"Аккаунт {key}", username=account.get("username") or "",
                             connection=account.get("status") or "missing", connection_detail=account.get("detail") or "",
                             status=active or status, restriction=dict(restriction) if active else None)
+                item.update(channel_metrics.get(key, {}))
                 result.append(item)
         return {"accounts": result, "since": self.since}
 
@@ -149,3 +151,35 @@ class AccountStats:
                 WHERE account_id=? ORDER BY id DESC LIMIT 12
             """, (account_id,)).fetchall()
             return [dict(row) for row in rows]
+
+    @staticmethod
+    def account_channel_summary(con):
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='comment_account_cycles'").fetchone():
+            return {}
+        return {row["account_id"]: dict(row) for row in con.execute("""
+            SELECT account_id, SUM(joined_channel) AS joined_channels,
+                SUM(successful_replies) AS channel_replies,
+                SUM(successful_replies > 0) AS written_channels,
+                SUM(phase='done' AND successful_replies=0) AS failed_channels,
+                SUM(phase='done' AND outcome='expired' AND successful_replies=0) AS timeout_channels
+            FROM comment_account_cycles GROUP BY account_id
+        """)}
+
+    def channel_results(self, account_id, category):
+        self.require_purchased(account_id)
+        conditions = {
+            "written": "r.successful_replies > 0",
+            "failed": "r.phase='done' AND r.successful_replies=0",
+        }
+        if category not in conditions:
+            raise ValueError("Неизвестная категория.")
+        with self.store.connect() as con:
+            return [dict(row) for row in con.execute(f"""
+                SELECT CAST(c.chat_id AS TEXT) AS channel_id, c.title, c.username,
+                    r.phase, r.outcome, r.detail, r.successful_replies,
+                    CASE WHEN r.phase='done' THEN r.next_at END AS finished_at
+                FROM comment_account_cycles r
+                JOIN comment_channels c ON c.chat_id=r.channel_id
+                WHERE r.account_id=? AND {conditions[category]}
+                ORDER BY r.rowid DESC
+            """, (account_id,))]

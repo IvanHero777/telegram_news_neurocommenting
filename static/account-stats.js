@@ -20,7 +20,11 @@ const restrictionReasons = {
   SLOWMODE_WAIT: "В чате включён медленный режим",
 };
 const restrictionScopes = {connection: "Подключение", reply: "Ответ в мессенджере", group: "Чат", profile: "Профиль"};
-const accountStats = {selected: null, items: [], since: null, overviewToken: 0, detailToken: 0, dialogue: null};
+const accountStats = {
+  selected: null, items: [], since: null,
+  overviewToken: 0, detailToken: 0, channelToken: 0,
+  dialogue: null, channelCategory: "written",
+};
 
 function accountStatsView() {
   return heading("Статистика аккаунтов", "Аккаунты, купленные через эту панель",
@@ -31,7 +35,11 @@ function accountStatsView() {
     <section id="account-stats-details" class="card stack">
       <h2>Подробная статистика</h2>
       <label>Аккаунт<select id="account-stats-selection" disabled><option>Выбери аккаунт</option></select></label>
-      <div id="account-stats-metrics"></div><div id="account-restrictions"></div>
+      <div id="account-stats-metrics"></div>
+      <h3>Каналы</h3>
+      <div id="account-stats-channel-tabs" class="actions" role="tablist"></div>
+      <div id="account-channel-list"></div>
+      <div id="account-restrictions"></div>
     </section>
     <dialog id="account-profile-dialog" aria-labelledby="account-profile-heading">
       <div class="dialog-head"><h2 id="account-profile-heading">Профиль аккаунта</h2>
@@ -114,12 +122,32 @@ function renderAccountMetrics() {
       ${metric("Сообщений в чатах", item.group_sent)}
       ${metric("Личных ответов из панели", item.private_sent)}
     </div>
+    <div class="account-stats-counts">
+      ${metric("Вступления в каналы", item.joined_channels || 0)}
+      ${metric("Подтверждённые комментарии", item.channel_replies || 0)}
+      ${metric("С комментарием", item.written_channels || 0)}
+      ${metric("Без подтверждённого ответа", item.failed_channels || 0)}
+      ${metric("Из них по таймауту", item.timeout_channels || 0)}
+    </div>
     ${item.connection === "ready" ? '<button type="button" class="btn" data-profile="open">Редактировать профиль</button>' : ""}
     ${canMark ? `<div class="actions">
       ${item.status !== "working" ? '<button class="btn" type="button" data-account-stats="working">Отметить «В работе»</button>' : ""}
       ${item.status === "working" ? '<button class="btn" type="button" data-account-stats="completed">Работу выполнил</button>' : ""}
     </div>` : ""}
   </div>`;
+}
+
+function renderChannelTabs() {
+  const tabs = $("account-stats-channel-tabs");
+  if (!tabs) return;
+  const item = accountStats.items.find((account) => account.account_id === accountStats.selected);
+  if (!item) { tabs.innerHTML = ""; return; }
+  const active = accountStats.channelCategory || "written";
+  tabs.innerHTML = `
+    <button type="button" class="btn small ${active === "written" ? "primary" : ""}"
+      data-channel-category="written">С комментарием · ${item.written_channels || 0}</button>
+    <button type="button" class="btn small ${active === "failed" ? "primary" : ""}"
+      data-channel-category="failed">Без подтверждённого ответа · ${item.failed_channels || 0}</button>`;
 }
 
 async function refreshAccountRestrictions() {
@@ -142,6 +170,27 @@ async function refreshAccountRestrictions() {
   target.innerHTML = '<h3>Последние ограничения Telegram</h3>' + (list || '<p class="muted">Ограничений не зафиксировано.</p>');
 }
 
+async function refreshChannelList() {
+  const target = $("account-channel-list");
+  const selected = accountStats.selected;
+  const category = accountStats.channelCategory || "written";
+  const token = ++accountStats.channelToken;
+  if (!target) return;
+  if (!selected) { target.innerHTML = ""; return; }
+  const {items} = await request("account-stats/" + selected + "/channels?category=" + category);
+  if (token !== accountStats.channelToken || $("account-channel-list") !== target) return;
+  const heading = category === "written"
+    ? "Каналы с подтверждённым комментарием"
+    : "Завершённые циклы без подтверждённых комментариев";
+  const list = items.map((item) => `<article class="item"><div>
+    <b>${e(item.title || item.channel_id)}</b>
+    <span class="secondary">${item.username ? e("@" + item.username) + " · " : ""}ID ${e(item.channel_id)}
+      · Ответы ${fmt(item.successful_replies)} / 2</span>
+    ${item.detail ? `<span class="secondary">${e(item.detail)}</span>` : ""}</div>
+    <span class="secondary">${e(item.finished_at ? when(item.finished_at) : "В процессе")}</span></article>`).join("");
+  target.innerHTML = list || `<p class="muted">${heading} не найдены.</p>`;
+}
+
 async function refreshAccountStats() {
   const target = $("purchased-account-list");
   if (!target) return;
@@ -156,8 +205,9 @@ async function refreshAccountStats() {
     accountStats.dialogue = data.dialogue;
     renderAccountOverview();
     renderAccountMetrics();
+    renderChannelTabs();
   }
-  await refreshAccountRestrictions();
+  await Promise.all([refreshAccountRestrictions(), refreshChannelList()]);
 }
 
 async function selectAccountStats(id, scroll) {
@@ -169,9 +219,11 @@ async function selectAccountStats(id, scroll) {
   }
   select.value = id;
   $("account-restrictions").innerHTML = "";
+  $("account-channel-list").innerHTML = "";
   renderAccountMetrics();
+  renderChannelTabs();
   if (scroll) $("account-stats-details").scrollIntoView({block: "start"});
-  await refreshAccountRestrictions();
+  await Promise.all([refreshAccountRestrictions(), refreshChannelList()]);
 }
 
 document.addEventListener("change", (event) => {
@@ -179,7 +231,17 @@ document.addEventListener("change", (event) => {
     perform(null, () => selectAccountStats(event.target.value, false));
   }
 });
+
 document.addEventListener("click", (event) => {
+  const categoryButton = event.target.closest("[data-channel-category]");
+  if (categoryButton) {
+    accountStats.channelCategory = categoryButton.dataset.channelCategory;
+    perform(categoryButton, async () => {
+      await refreshChannelList();
+      renderChannelTabs();
+    });
+    return;
+  }
   const dialogueButton = event.target.closest("[data-dialogue-account]");
   if (dialogueButton) {
     perform(dialogueButton, async () => {
