@@ -1,0 +1,5 @@
+openpyxl>=3.1,<4
+telethon>=1.44,<2
+python-socks[asyncio]>=2.4,<3
+pillow>=11.3,<13
+cryptography>=44; sys_platform != "win32"

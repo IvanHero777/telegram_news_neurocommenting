@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Размещения · Клиент в один клик</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="inbox.js?v=dialogue-split-1" defer></script>
+  <script src="shop.js" defer></script>
+  <script src="account-stats.js" defer></script>
+  <script src="campaign.js" defer></script>
+  <script src="neurocomments.js?v=8" defer></script>
+  <script src="app.js?v=chat-base-1" defer></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./" aria-label="Клиент в один клик, база чатов"><span class="mark" aria-hidden="true"></span><span>Клиент в один клик</span></a>
+    <span id="mode" class="status neutral">Локальная панель</span>
+  </header>
+  <div class="shell">
+    <aside>
+      <nav id="nav" aria-label="Разделы">
+        <button data-view="catalog" aria-current="page"><span>▤</span> База чатов</button>
+        <button data-view="shop"><span>◇</span> Купить аккаунты</button>
+        <button data-view="account-stats"><span>▥</span> Статистика аккаунтов</button>
+        <button data-view="messenger"><span>◌</span> Мессенджер <span id="inbox-nav-unread" class="unread" hidden></span></button>
+        <button data-view="campaign"><span>✎</span> Кампания</button>
+        <button data-view="working-chats"><span>▦</span> Работающие чаты</button>
+        <button data-view="neurocomments">Нейрокомментинг</button>
+        <button data-view="queue"><span>◷</span> Очередь</button>
+        <button data-view="team"><span>◉</span> Команда</button>
+        <button data-view="settings"><span>⚙</span> Настройки</button>
+        <button data-view="logs"><span>≡</span> Журнал</button>
+      </nav>
+      <div class="aside-status"><span class="dot" id="bot-dot"></span><div><b>@for_one_click_bot</b><small id="bot-caption">Проверяем подключение</small></div></div>
+    </aside>
+    <main id="main"><div class="empty">Загружаем панель…</div></main>
+  </div>
+  <input id="workbook" type="file" accept=".xlsx" hidden>
+  <dialog id="chat-dialog" aria-labelledby="chat-heading"><div id="chat-details"></div></dialog>
+  <dialog id="inbox-connect" aria-labelledby="connect-heading"><div id="inbox-connect-content"></div></dialog>
+  <dialog id="shop-dialog" aria-labelledby="shop-heading">
+    <div class="dialog-head"><h2 id="shop-heading">Подтвердить покупку</h2></div>
+    <div class="dialog-body">
+      <p id="shop-confirm-text"></p>
+      <div class="actions"><button class="btn primary" type="button" data-shop="confirm">Купить</button>
+        <button class="btn" type="button" data-shop="close">Отмена</button></div>
+    </div>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
