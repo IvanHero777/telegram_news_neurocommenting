@@ -201,6 +201,10 @@ class Neurocomments:
             if not con.execute("SELECT 1 FROM comment_channels WHERE chat_id=? AND discussion_id=? AND archived=0",
                                (channel_id, discussion)).fetchone():
                 raise ValueError("Площадка изменилась. Проверь настройки канала.")
+            if con.execute("SELECT 1 FROM sqlite_master WHERE name='comment_account_cycles'").fetchone():
+                if con.execute("SELECT 1 FROM comment_account_cycles WHERE channel_id=? AND phase<>'done'",
+                               (channel_id,)).fetchone():
+                    raise ValueError("На площадке уже выполняется цикл личного аккаунта.")
             con.execute("INSERT OR IGNORE INTO comment_auto_channels VALUES (?,?)", (channel_id, int(time.time())))
 
     def start_auto_replies_for_results(self, client, bot_id, gate, channels):

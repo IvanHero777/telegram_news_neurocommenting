@@ -6,18 +6,80 @@ const commentSearches = {
   replies: {topic: "", results: null},
 };
 const commentTabs = [["channels", "Площадки"], ["replies", "Автоответы"], ["drafts", "Черновики"],
-  ["used", "Использованные каналы"], ["stats", "Переходы"]];
+  ["used", "Использованные каналы"], ["personal", "Циклы аккаунтов"], ["stats", "Переходы"]];
 const commentStatus = {draft: "Черновик", approved: "Одобрен", published: "Опубликован"};
 
 async function neurocommentsView() {
-  const {channels, drafts, unique} = await request("neurocomments");
+  const {channels, drafts, unique, personal} = await request("neurocomments");
   const tabs = commentTabs.map(([key, label]) => `<button class="btn ${key === neurocommentsTab ? "primary" : ""}"
     type="button" data-comment-tab="${key}" aria-pressed="${key === neurocommentsTab}">${label}</button>`).join("");
   const panels = {channels: () => commentChannels(channels), replies: () => commentAutoReplies(channels),
     drafts: () => commentDrafts(channels, drafts),
-    used: () => usedCommentChannels(channels), stats: () => commentAnalytics(drafts, unique)};
+    used: () => usedCommentChannels(channels), personal: () => commentPersonalCycles(channels, personal),
+    stats: () => commentAnalytics(drafts, unique)};
   return `${heading("Нейрокомментинг", "Ответы на посты, черновики и статистика площадок.")}
     <div class="actions" aria-label="Разделы нейрокомментинга">${tabs}</div>${panels[neurocommentsTab]()}`;
+}
+
+function commentPersonalCycles(channels, {accounts, cycles}) {
+  const active = channels.filter((channel) => !channel.archived && !channel.auto_reply);
+  const channelOptions = active.map((channel) => option(channel.chat_id, channel.title, "")).join("");
+  const accountOptions = accounts.map((account) => option(account.id, account.name, "")).join("");
+  const form = active.length && accounts.length ? `
+    <form data-comment-action="account-cycle" class="stack">
+      <label>Канал<select name="channel_id" required>${option("", "Выбери площадку", "")}${channelOptions}</select></label>
+      <label>Telegram-аккаунт<select name="account_id" required>${option("", "Выбери аккаунт", "")}${accountOptions}</select></label>
+      <div class="actions"><button type="submit" class="btn primary">Разрешить два автоответа и запустить</button></div>
+    </form>` : '<p class="muted">Добавь свою площадку и подключи личный аккаунт. На площадке должен быть выключен режим ответов от имени бота.</p>';
+  const totals = new Map(accounts.map((account) => [account.id, {name: account.name, channels: 0, groups: 0, replies: 0}]));
+  const rows = cycles.map((cycle) => {
+    const total = totals.get(cycle.account_id) || {name: cycle.account_name, channels: 0, groups: 0, replies: 0};
+    total.channels += cycle.joined_channel;
+    total.groups += cycle.joined_discussion;
+    total.replies += cycle.successful_replies;
+    totals.set(cycle.account_id, total);
+    const result = cycle.phase !== "done" ? "active" : cycle.successful_replies > 0 ? "sent" : "unsent";
+    return `<tr data-personal-account="${e(cycle.account_id)}" data-personal-result="${result}">
+      <td>${e(cycle.account_name)}</td><td>${e(cycle.title)}</td>
+      <td>${e(personalCycleStatus(cycle))}<span class="secondary">${e(cycle.detail)}</span></td>
+      <td>${fmt(cycle.successful_replies)} / 2</td>
+    </tr>`;
+  }).join("");
+  const summary = Array.from(totals.values()).map((total) => `<tr><td>${e(total.name)}</td>
+    <td>${fmt(total.channels)}</td><td>${fmt(total.groups)}</td><td>${fmt(total.replies)}</td></tr>`).join("");
+  const filters = rows ? `<div class="actions">
+    <label>Аккаунт<select id="personal-account-filter">${option("", "Все аккаунты", "")}
+      ${Array.from(totals, ([id, total]) => option(id, total.name, "")).join("")}</select></label>
+    <label>Итог<select id="personal-result-filter">
+      <option value="">Все циклы</option><option value="active">В процессе</option>
+      <option value="sent">Получилось написать</option><option value="unsent">Завершились без публикаций</option>
+    </select></label></div>
+    <div class="table-scroll"><table><thead><tr><th>Аккаунт</th><th>Канал</th><th>Состояние</th><th>Ответы</th></tr></thead>
+    <tbody>${rows}</tbody></table></div><p class="muted" id="personal-filter-empty" hidden>По этому фильтру циклов нет.</p>`
+    : '<p class="muted">Пока нет запущенных циклов.</p>';
+  return `<section class="card stack"><h2>Запустить цикл личного аккаунта</h2>
+    <p>Один цикл на аккаунт и канал. Запуск подтверждает администратор группы обсуждений.</p>${form}</section>
+    <section class="card stack"><h2>Статистика аккаунтов</h2>
+      ${summary ? `<div class="table-scroll"><table><thead><tr><th>Аккаунт</th><th>Вступления в каналы</th>
+      <th>Вступления в обсуждения</th><th>Комментариев</th></tr></thead><tbody>${summary}</tbody></table></div>` : ""}
+      ${filters}<div class="actions"><button class="btn" type="button" data-comment-refresh>Обновить</button></div></section>`;
+}
+
+function personalCycleStatus(cycle) {
+  const phases = {check_channel: "Проверка канала", join_channel: "Вступление в канал",
+    wait_channel: "Заявка в канал", check_discussion: "Проверка обсуждения",
+    join_discussion: "Вступление в обсуждение", wait_discussion: "Заявка в обсуждение",
+    first_post: "Ожидает права писать или первого поста", first_reply: "Первый ответ",
+    second_post: "Ожидает третий новый пост", second_reply: "Второй ответ",
+    leave_discussion: "Выход из обсуждения", leave_channel: "Выход из канала"};
+  const outcomes = {complete: "Цикл завершён", expired: "Истекли 24 часа",
+    cancelled: "Цикл остановлен", uncertain: "Отправка не подтверждена",
+    exit_unconfirmed: "Выход не подтверждён", failed: "Цикл остановлен с ошибкой"};
+  if (cycle.phase === "done") return outcomes[cycle.outcome] || "Завершён";
+  if (["wait_channel", "wait_discussion", "first_post"].includes(cycle.phase)) {
+    return phases[cycle.phase] + " до " + when(cycle.expires_at);
+  }
+  return phases[cycle.phase] || cycle.phase;
 }
 
 function commentChannelTable(channels, title, empty, filterResult = false) {
@@ -160,9 +222,25 @@ document.addEventListener("input", (event) => {
 
 document.addEventListener("change", (event) => {
   if (event.target.id === "comment-result-filter") filterCommentChannels();
+  if (["personal-account-filter", "personal-result-filter"].includes(event.target.id)) {
+    const account = $("personal-account-filter").value;
+    const result = $("personal-result-filter").value;
+    let visible = false;
+    for (const row of main.querySelectorAll("[data-personal-account]")) {
+      row.hidden = Boolean(account && row.dataset.personalAccount !== account
+        || result && row.dataset.personalResult !== result);
+      if (!row.hidden) visible = true;
+    }
+    $("personal-filter-empty").hidden = visible;
+  }
 });
 
 document.addEventListener("click", (event) => {
+  const refresh = event.target.closest("[data-comment-refresh]");
+  if (refresh) {
+    perform(refresh, () => render(false));
+    return;
+  }
   const addChannel = event.target.closest("[data-comment-add-channel], [data-comment-select]");
   if (addChannel) {
     perform(addChannel, async () => {
@@ -202,6 +280,7 @@ document.addEventListener("submit", (event) => {
   event.preventDefault();
   const id = form.dataset.id;
   const paths = {search: "search", channel: "channel", draft: "draft", archive: `channel/${id}/archive`,
+    "account-cycle": "account-cycle",
     "auto-reply": `channel/${id}/auto-reply`,
     approve: `draft/${id}/approve`, published: `draft/${id}/published`};
   perform(event.submitter, async () => {

@@ -469,8 +469,12 @@ class Accounts:
         if client is None or not client.is_connected():
             raise TelegramError("Аккаунт сейчас не подключён.", 409)
         try:
-            return await asyncio.wait_for(
-                perform(client, self.gate, operation, row, message, set(map(int, self.identities))), 45)
+            if operation == "comment":
+                from account_comments import perform_account_comment
+                task = perform_account_comment(client, row)
+            else:
+                task = perform(client, self.gate, operation, row, message, set(map(int, self.identities)))
+            return await asyncio.wait_for(task, 45)
         except (OSError, TimeoutError, ProxyError) as error:
             if self.gate:
                 self.gate.trip(source=f"Telegram account campaign: {type(error).__name__}")
@@ -483,14 +487,15 @@ class Accounts:
             result.rpc_name = name
             raise result from error
         except ValueError as error:
-            raise TelegramError("Telegram не смог открыть группу.", 400) from error
+            detail = str(error) if operation == "comment" else "Telegram не смог открыть группу."
+            raise TelegramError(detail, 400) from error
 
     def campaign_operation(self, account_id, operation, row, message):
         loop = self.loop
         if loop is None or not loop.is_running():
             raise TelegramError("Подключение аккаунтов остановлено.", 409)
         call = (self._serialized(account_id, self._campaign_operation, operation, row, message)
-                if operation in ("join", "send", "subscribe", "confirm")
+                if operation in ("join", "send", "subscribe", "confirm", "comment")
                 else self._campaign_operation(account_id, operation, row, message))
         future = asyncio.run_coroutine_threadsafe(call, loop)
         try:
@@ -500,6 +505,9 @@ class Accounts:
             raise TelegramError("Telegram не подтвердил результат. Проверь группу.") from error
         except CancelledError as error:
             raise TelegramError("Соединение с Telegram прервалось.") from error
+
+    def comment_operation(self, job):
+        return self.campaign_operation(job["account_id"], "comment", job, None)
 
     def reply(self, account_id, peer_id, body):
         return self.send(account_id, peer_id, body)

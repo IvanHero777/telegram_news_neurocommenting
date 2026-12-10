@@ -16,6 +16,7 @@ from zipfile import BadZipFile
 
 from proxy_gate import ProxyBlocked, ProxyGate
 from account_profile import MAX_AVATAR_BYTES, avatar_jpeg, profile_fields
+from account_comments import AccountComments
 from account_stats import AccountStats
 from accounts import Accounts
 from campaign import Campaign, MAX_IMAGE, PHOTO_ID
@@ -69,6 +70,7 @@ class Application:
             self.bot_token, proxy = "", ""
         self.proxy_gate = ProxyGate(proxy, self.on_proxy_fault)
         self.accounts = Accounts(data_dir, self.inbox, self.account_stats, self.proxy_gate)
+        self.account_comments = AccountComments(self)
         self.dialogues = Dialogues(self)
         self.campaign = Campaign(self)
         self.accounts.campaign = self.campaign
@@ -579,7 +581,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/campaign":
                 return self.response(200, self.app.campaign.overview())
             if path == "/api/neurocomments":
-                return self.response(200, self.app.neurocomments.overview())
+                return self.response(200, {
+                    **self.app.neurocomments.overview(),
+                    "personal": self.app.account_comments.overview(),
+                })
             if path == "/api/working-chats":
                 params = parse_qs(parsed.query)
                 offset = max(0, min(1_000_000, int(params.get("offset", ["0"])[0])))
@@ -713,6 +718,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response(200, {"text": compose_reply(self.app.data, self.app.proxy_gate, post)})
             if path == "/api/neurocomments/draft":
                 return self.response(200, self.app.neurocomments.save_draft(data))
+            if path == "/api/neurocomments/account-cycle":
+                channel_id = comment_field(data, "channel_id", 24, "Выбери подключённый канал.")
+                account_id = comment_field(data, "account_id", 24, "Выбери Telegram-аккаунт.")
+                self.app.account_comments.start(owner, int(channel_id), account_id)
+                return self.response(200, {"ok": True})
             match = re.fullmatch(r"/api/neurocomments/draft/([1-9][0-9]{0,15})/(approve|published)", path)
             if match:
                 action = self.app.neurocomments.approve if match[2] == "approve" else self.app.neurocomments.published
@@ -847,6 +857,7 @@ def main():
             threading.Thread(target=app.queue_loop, name="queue", daemon=True),
             threading.Thread(target=app.bot_loop, name="telegram", daemon=True),
             threading.Thread(target=app.comment_reply_loop, name="comment-replies", daemon=True),
+            threading.Thread(target=app.account_comments.run, name="account-comments", daemon=True),
             threading.Thread(target=app.accounts.start, args=(app.stop,), name="accounts", daemon=True),
             threading.Thread(target=discovery_worker, args=(app,), name="discovery", daemon=True),
         ]
