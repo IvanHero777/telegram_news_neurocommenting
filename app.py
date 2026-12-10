@@ -692,7 +692,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/neurocomments/channel":
                 if self.app.client is None:
                     raise ValueError("Бот ещё не подключился к Telegram.")
-                return self.response(200, self.app.neurocomments.add_channel(self.app.client, data))
+                return self.response(200, self.app.neurocomments.add_channel(self.app.client, data, owner))
             if path == "/api/neurocomments/search":
                 client = self.app.client
                 if client is None:

@@ -152,8 +152,9 @@ class Neurocomments:
             draft.pop("channel_id")
         return {"channels": channels, "drafts": drafts, "unique": unique}
 
-    def add_channel(self, client, data):
-        approval = field(data, "approval", 240, "Укажи, кто разрешил работу в канале.")
+    def add_channel(self, client, data, owner):
+        if type(owner) is not int or owner <= 0:
+            raise ValueError("Открой мини-приложение в Telegram, чтобы добавить канал.")
         target = channel_target(field(data, "channel", 120, "Укажи канал."))
         chat = client.call("getChat", {"chat_id": target})
         if chat.get("type") != "channel" or type(chat.get("id")) is not int:
@@ -161,6 +162,10 @@ class Neurocomments:
         discussion = chat.get("linked_chat_id")
         if type(discussion) is not int or discussion >= 0:
             raise ValueError("К каналу не привязана группа обсуждения.")
+        administrators = client.call("getChatAdministrators", {"chat_id": discussion})
+        if not any(member.get("user", {}).get("id") == owner for member in administrators):
+            raise ValueError("Добавить канал может администратор его группы обсуждений.")
+        approval = "Подтверждено через Telegram"
         with self.store.connect(immediate=True) as con:
             previous = con.execute("SELECT discussion_id FROM comment_channels WHERE chat_id=?", (chat["id"],)).fetchone()
             if previous and previous["discussion_id"] != discussion:
@@ -206,7 +211,7 @@ class Neurocomments:
         results = []
         for channel in channels:
             channel_id = channel["chat_id"]
-            status, note = "unregistered", "Добавь площадку с разрешением на публикацию."
+            status, note = "unregistered", "Добавь площадку."
             if registered.get(channel_id):
                 status, note = "archived", "Площадка в архиве."
             elif channel_id in registered:

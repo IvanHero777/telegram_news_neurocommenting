@@ -20,20 +20,25 @@ async function neurocommentsView() {
     <div class="actions" aria-label="Разделы нейрокомментинга">${tabs}</div>${panels[neurocommentsTab]()}`;
 }
 
-function commentChannelTable(channels, title, empty) {
-  const rows = channels.map((channel) => `<tr data-comment-channel-row>
+function commentChannelTable(channels, title, empty, filterResult = false) {
+  const rows = channels.map((channel) => `<tr data-comment-channel-row="${channel.published > 0 ? "sent" : "unsent"}">
     <td>${channel.username
       ? `<a href="https://t.me/${e(channel.username)}" target="_blank" rel="noopener">${e(channel.title)}</a>`
       : e(channel.title)}<span class="secondary">${channel.username ? "@" + e(channel.username) : e(channel.chat_id)}</span></td>
-    <td>${e(channel.approval)}</td><td>${fmt(channel.published)}</td>
+    <td>${fmt(channel.published)}</td>
     <td>${channel.archived ? badge("В архиве") : `${badge(channel.auto_reply ? "Автоответы включены" : "Автоответы выключены")}
       <form id="comment-channel-${e(channel.chat_id)}"
       data-comment-action="archive" data-id="${e(channel.chat_id)}"><button class="btn">В архив</button></form>`}</td>
     </tr>`).join("");
   return `<section class="card stack"><h2>${e(title)}</h2>
     ${rows ? `<label>Поиск в списке<input id="comment-channel-filter" type="search" placeholder="Название или @username"></label>
-      <div class="table-scroll"><table><thead><tr><th>Канал</th><th>Разрешение</th><th>Опубликовано</th><th>Статус</th></tr></thead>
-      <tbody>${rows}</tbody></table></div>` : `<p class="muted">${e(empty)}</p>`}
+      ${filterResult ? `<label>Итог публикации<select id="comment-result-filter">
+        <option value="">Все каналы</option>
+        <option value="sent">Есть опубликованные комментарии</option>
+        <option value="unsent">Без опубликованных комментариев</option>
+      </select></label>` : ""}
+      <div class="table-scroll"><table><thead><tr><th>Канал</th><th>Опубликовано</th><th>Статус</th></tr></thead>
+      <tbody>${rows}</tbody></table></div><p class="muted" id="comment-filter-empty" hidden>По этому фильтру каналов нет.</p>` : `<p class="muted">${e(empty)}</p>`}
   </section>`;
 }
 
@@ -55,7 +60,7 @@ function commentAutoReplies(channels) {
 
 function usedCommentChannels(channels) {
   return commentChannelTable(channels.filter((channel) => channel.published > 0 || channel.archived),
-    "Использованные каналы", "Здесь появятся площадки с опубликованными ответами и архивные каналы.");
+    "Использованные каналы", "Здесь появятся площадки с опубликованными ответами и архивные каналы.", true);
 }
 
 function commentChannelSearch(mode) {
@@ -86,8 +91,6 @@ function commentChannels(channels) {
   <form id="comment-channel" data-comment-action="channel" class="card stack">
     <h2>Проверить и добавить канал</h2>
     <label>Канал<input name="channel" required maxlength="120" placeholder="@канал или ссылка t.me"></label>
-    <label>Разрешение на публикацию<input name="approval" required maxlength="240" placeholder="Например, свой канал или имя согласовавшего админа"></label>
-    <p class="muted">Для автоответов добавь бота администратором в группу обсуждений канала.</p>
     <div class="actions"><button class="btn primary">Проверить обсуждение и сохранить</button></div>
   </form>
   ${commentChannelTable(channels.filter((channel) => !channel.archived),
@@ -139,12 +142,24 @@ function commentAnalytics(drafts, unique) {
       <tbody>${rows}</tbody></table></div>` : '<p class="empty">Сначала одобри первый черновик.</p>'}</section>`;
 }
 
-document.addEventListener("input", (event) => {
-  if (event.target.id !== "comment-channel-filter") return;
-  const query = event.target.value.trim().toLocaleLowerCase("ru");
+function filterCommentChannels() {
+  const query = $("comment-channel-filter").value.trim().toLocaleLowerCase("ru");
+  const result = $("comment-result-filter")?.value;
+  let visible = 0;
   main.querySelectorAll("[data-comment-channel-row]").forEach((row) => {
-    row.hidden = !row.cells[0].textContent.toLocaleLowerCase("ru").includes(query);
+    const matchesName = row.cells[0].textContent.toLocaleLowerCase("ru").includes(query);
+    row.hidden = !matchesName || Boolean(result && row.dataset.commentChannelRow !== result);
+    if (!row.hidden) visible += 1;
   });
+  $("comment-filter-empty").hidden = visible > 0;
+}
+
+document.addEventListener("input", (event) => {
+  if (event.target.id === "comment-channel-filter") filterCommentChannels();
+});
+
+document.addEventListener("change", (event) => {
+  if (event.target.id === "comment-result-filter") filterCommentChannels();
 });
 
 document.addEventListener("click", (event) => {
@@ -158,12 +173,9 @@ document.addEventListener("click", (event) => {
       const form = $("comment-channel");
       if (!form) return;
       const username = addChannel.dataset.commentSelect;
-      if (username) {
-        form.elements.namedItem("channel").value = "@" + username;
-        form.elements.namedItem("approval").focus();
-      } else {
-        form.elements.namedItem("channel").focus();
-      }
+      const input = form.elements.namedItem("channel");
+      if (username) input.value = "@" + username;
+      input.focus();
     });
     return;
   }
