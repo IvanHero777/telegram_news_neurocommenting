@@ -184,9 +184,6 @@ class Neurocomments:
         discussion = chat.get("linked_chat_id")
         if type(discussion) is not int or discussion >= 0:
             raise ValueError("К каналу не привязана группа обсуждения.")
-        administrators = client.call("getChatAdministrators", {"chat_id": discussion})
-        if not any(member.get("user", {}).get("id") == owner for member in administrators):
-            raise ValueError("Добавить канал может администратор его группы обсуждений.")
         approval = "Подтверждено через Telegram"
         with self.store.connect(immediate=True) as con:
             con.execute("""

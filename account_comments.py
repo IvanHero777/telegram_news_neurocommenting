@@ -51,9 +51,6 @@ def verify_approval(bot, channel_id, discussion_id, owner):
     channel = bot.call("getChat", {"chat_id": channel_id})
     if channel.get("linked_chat_id") != discussion_id:
         raise ValueError("У канала изменилась привязанная группа обсуждений.")
-    admins = bot.call("getChatAdministrators", {"chat_id": discussion_id})
-    if not any(member.get("user", {}).get("id") == owner for member in admins):
-        raise ValueError("Цикл должен запустить администратор группы обсуждений.")
 
 
 class AccountComments:
