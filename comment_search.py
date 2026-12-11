@@ -88,7 +88,8 @@ def topic_queries(data_dir, gate, topic):
         ], 300, max_output=600, json_output=True)
 
     queries = search_queries([topic], data_dir / "comment-search-queries.json", gate, generate=generate)
-    return list(dict.fromkeys([topic, *queries]))[:3]
+    business = ["малый бизнес", "владельцы бизнеса"] if topic in {"предприниматель", "предприниматели"} else []
+    return list(dict.fromkeys([topic, *business, *queries]))[:3]
 
 
 def candidate_names(results, field="link"):
@@ -149,7 +150,7 @@ def find_channels(client, gate, credentials_dir, data_dir, topic):
             raise ValueError("Поиск вернул неожиданный ответ.") from None
         if not isinstance(rows, list):
             raise ValueError("Поиск вернул неожиданный ответ.")
-        return candidate_names(rows, link_field)[:12]
+        return candidate_names(rows, link_field)[:20]
 
     def check(name, wanted, sources):
         try:
@@ -176,8 +177,6 @@ def find_channels(client, gate, credentials_dir, data_dir, topic):
             if error.code not in (400, 403):
                 raise
             members = None
-        if not explicit and type(members) is int and members < 300:
-            return None
         active = relevant = None
         try:
             preview = proxy_curl(curl, gate.url, f"https://t.me/s/{username}", 8, [
@@ -197,15 +196,20 @@ def find_channels(client, gate, credentials_dir, data_dir, topic):
 
     gate.require()
     queries = topic_queries(data_dir, gate, terms) if not direct else [terms]
-    extended = queries[1] if len(queries) > 1 else terms
     wanted = topic_terms(terms) | set().union(*(topic_terms(query) for query in queries[1:]))
-    providers = (
-        ("https://google.serper.dev/search", "X-API-KEY: ", credentials_dir / "comment-search.key",
-         {"q": f"site:t.me/s/ Telegram канал {terms}", "gl": "ru", "hl": "ru", "num": 10}, "organic", "link"),
-        ("https://api.tavily.com/search", "Authorization: Bearer ", credentials_dir / "comment-tavily.key",
-         {"query": f"публичные Telegram каналы о теме {extended} site:t.me", "include_domains": ["t.me"],
-          "search_depth": "basic", "max_results": 16}, "results", "url"),
-    )
+    serper_queries = [f"site:t.me/s/ {terms}", f"site:t.me сообщество {queries[-1]}"]
+    tavily_queries = [f"публичные Telegram каналы {query} site:t.me" for query in queries[:2]]
+    providers = [
+        ("Serper", ("https://google.serper.dev/search", "X-API-KEY: ", credentials_dir / "comment-search.key",
+                    {"q": query, "gl": "ru", "hl": "ru", "num": 20}, "organic", "link"))
+        for query in serper_queries
+    ] + [
+        ("Tavily", ("https://api.tavily.com/search", "Authorization: Bearer ", credentials_dir / "comment-tavily.key",
+                    {"query": query, "include_domains": ["t.me"], "search_depth": "basic", "max_results": 20},
+                    "results", "url"))
+        for query in tavily_queries
+    ]
+
     def youtube():
         key = youtube_api_key()
         if not key:
@@ -219,10 +223,10 @@ def find_channels(client, gate, credentials_dir, data_dir, topic):
             return []
 
     errors = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        tasks = [("Serper", pool.submit(search, *providers[0])),
-                 ("Tavily", pool.submit(search, *providers[1])),
-                 ("YouTube", pool.submit(youtube))] if not direct else []
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        tasks = [(label, pool.submit(search, *args)) for label, args in providers] if not direct else []
+        if not direct:
+            tasks.append(("YouTube", pool.submit(youtube)))
         buckets = [("Прямая ссылка", direct)]
         for label, work in tasks:
             try:
@@ -232,10 +236,12 @@ def find_channels(client, gate, credentials_dir, data_dir, topic):
         sources = {}
         for label, names in buckets:
             for name in names:
-                sources.setdefault(name.casefold(), []).append(label)
+                found_by = sources.setdefault(name.casefold(), [])
+                if label not in found_by:
+                    found_by.append(label)
         order = list(dict.fromkeys(name.casefold() for group in zip_longest(
             *(names for _, names in buckets)
-        ) for name in group if name))[:18]
+        ) for name in group if name))[:36]
         verified = [row for row in pool.map(lambda name: check(name, wanted, sources[name]), order) if row]
     if len(errors) == len(providers) and not sources:
         raise errors[-1]
@@ -245,7 +251,7 @@ def find_channels(client, gate, credentials_dir, data_dir, topic):
     unique = {}
     for row in verified:
         unique.setdefault(row["username"].casefold(), row)
-    channels = list(unique.values())[:10]
+    channels = list(unique.values())[:20]
     for row in channels:
         row.pop("_overlap")
     with _lock:
