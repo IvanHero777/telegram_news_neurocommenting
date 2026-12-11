@@ -214,6 +214,8 @@ async def collect(client, search, items, youtube, *, on_found=None, on_unavailab
             except (FloodWaitError, FrozenMethodInvalidError):
                 raise
             except (RPCError, OSError, ValueError) as exc:
+                if cfg.get("direct") and isinstance(exc, ValueError):
+                    raise ValueError(f"Telegram не смог открыть @{cfg['direct']} с выбранного аккаунта.") from exc
                 log.warning("[search-sources] Telegram: %s", type(exc).__name__)
 
         async def inspect(entries):

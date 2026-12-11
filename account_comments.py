@@ -323,7 +323,11 @@ async def resolve_channel(client, job):
     except ValueError:
         if not job["username"]:
             raise ValueError("Канал недоступен этому аккаунту. Для первого входа нужен публичный адрес.")
-        channel = await client.get_entity("@" + job["username"])
+        username = "@" + job["username"]
+        try:
+            channel = await client.get_entity(username)
+        except ValueError as error:
+            raise ValueError(f"Telegram не смог открыть {username} с выбранного аккаунта.") from error
     if (not isinstance(channel, types.Channel) or not channel.broadcast
             or utils.get_peer_id(channel) != job["channel_id"]):
         raise ValueError("Адрес Telegram не совпадает с подключённым каналом.")
