@@ -28,7 +28,7 @@ from inbox import Inbox
 from lzt_import import import_config, import_session, session_details
 from lzt_market import Market, MarketError, PurchaseUncertain, configure_market
 from miniapp_auth import owner_from_init_data
-from neurocomments import Neurocomments, compose_reply, field as comment_field
+from neurocomments import Neurocomments, field as comment_field
 from storage import Store
 from telegram_bot import Telegram, TelegramError, credentials
 from tools.managed_discovery import worker as discovery_worker
@@ -701,21 +701,10 @@ class Handler(BaseHTTPRequestHandler):
                 if data.get("start_personal_cycles") is True:
                     started = self.app.account_comments.enqueue_from_search(channels, owner)
                 return self.response(200, {"channels": channels, "personal_started": started})
-            if path == "/api/neurocomments/generate":
-                self.app.neurocomments.draft_context(data)
-                post = comment_field(data, "context", 3500, "Вставь текст поста, до 3500 символов.")
-                return self.response(200, {"text": compose_reply(self.app.data, self.app.proxy_gate, post)})
-            if path == "/api/neurocomments/draft":
-                return self.response(200, self.app.neurocomments.save_draft(data))
             if path == "/api/neurocomments/account-cycle":
                 channel_id = comment_field(data, "channel_id", 24, "Выбери подключённый канал.")
                 account_id = comment_field(data, "account_id", 24, "Выбери Telegram-аккаунт.")
                 self.app.account_comments.start(owner, int(channel_id), account_id)
-                return self.response(200, {"ok": True})
-            match = re.fullmatch(r"/api/neurocomments/draft/([1-9][0-9]{0,15})/(approve|published)", path)
-            if match:
-                action = self.app.neurocomments.approve if match[2] == "approve" else self.app.neurocomments.published
-                action(int(match[1]), data)
                 return self.response(200, {"ok": True})
             match = re.fullmatch(r"/api/neurocomments/channel/(-100[0-9]{6,15})/archive", path)
             if match:
