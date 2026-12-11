@@ -689,14 +689,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Бот ещё не подключился к Telegram.")
                 return self.response(200, self.app.neurocomments.add_channel(self.app.client, data, owner))
             if path == "/api/neurocomments/search":
-                client = self.app.client
-                if client is None:
-                    raise ValueError("Бот ещё не подключился к Telegram.")
                 topic = comment_field(data, "topic", 100, "Укажи тематику, до 100 символов.")
-                credentials_dir = os.environ.get("CREDENTIALS_DIRECTORY")
-                if not credentials_dir:
-                    raise ValueError("Поиск по теме ещё не подключён.")
-                channels = find_channels(client, self.app.proxy_gate, Path(credentials_dir), self.app.data, topic)
+                channels = find_channels(self.app.accounts, self.app.proxy_gate, topic)
                 started = None
                 if data.get("start_personal_cycles") is True:
                     started = self.app.account_comments.enqueue_from_search(channels, owner)

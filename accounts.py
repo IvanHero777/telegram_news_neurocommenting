@@ -506,6 +506,46 @@ class Accounts:
         except CancelledError as error:
             raise TelegramError("Соединение с Telegram прервалось.") from error
 
+    async def _search_comment_sources(self, account_id, search, items, youtube):
+        from comment_sources import collect
+        from telethon import errors
+
+        client = self.clients.get(account_id)
+        if client is None or not client.is_connected():
+            raise TelegramError("Аккаунт поиска сейчас не подключён.", 409)
+        try:
+            return await asyncio.wait_for(collect(client, search, items, youtube), timeout=70)
+        except errors.FloodWaitError as error:
+            await self.note_restriction(account_id, error, "group")
+            raise TelegramError(f"Telegram ограничил поиск на {error.seconds} сек.", 429, error.seconds) from error
+        except errors.FrozenMethodInvalidError as error:
+            raise TelegramError("Аккаунт не может выполнять поиск в Telegram.", 403) from error
+        except (RuntimeError, TimeoutError) as error:
+            if items:
+                return
+            raise ValueError("Поиск каналов временно недоступен. Попробуй позже.") from error
+
+    def search_comment_sources(self, search, items, youtube):
+        loop = self.loop
+        if loop is None or not loop.is_running():
+            raise ValueError("Подключение аккаунтов для поиска остановлено.")
+        for account in self.summary():
+            if account["status"] != "ready":
+                continue
+            future = asyncio.run_coroutine_threadsafe(
+                self._serialized(account["id"], self._search_comment_sources, search, items, youtube), loop)
+            try:
+                return future.result(timeout=75)
+            except TelegramError as error:
+                if error.code not in (403, 409):
+                    raise
+            except ReplyTimeout as error:
+                future.cancel()
+                raise ValueError("Время ожидания поиска истекло.") from error
+            except CancelledError as error:
+                raise ProxyBlocked("Связь с Telegram прервалась во время поиска.") from error
+        raise ValueError("Нет готового аккаунта для поиска каналов. Проверь подключение или повтори поиск позже.")
+
     def comment_operation(self, job):
         return self.campaign_operation(job["account_id"], "comment", job, None)
 
