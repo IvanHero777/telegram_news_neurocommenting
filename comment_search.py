@@ -197,12 +197,14 @@ def find_channels(client, gate, credentials_dir, data_dir, topic):
     gate.require()
     queries = topic_queries(data_dir, gate, terms) if not direct else [terms]
     wanted = topic_terms(terms) | set().union(*(topic_terms(query) for query in queries[1:]))
-    serper_queries = [f"site:t.me/s/ {terms}", f"site:t.me сообщество {queries[-1]}"]
+    serper_queries = [f"site:t.me/s/ Telegram канал {terms}",
+                      f"site:t.me/s/ Telegram канал {queries[1] if len(queries) > 1 else terms}",
+                      f"site:t.me сообщество {queries[-1]}"]
     tavily_queries = [f"публичные Telegram каналы {query} site:t.me" for query in queries[:2]]
     providers = [
         ("Serper", ("https://google.serper.dev/search", "X-API-KEY: ", credentials_dir / "comment-search.key",
-                    {"q": query, "gl": "ru", "hl": "ru", "num": 20}, "organic", "link"))
-        for query in serper_queries
+                    {"q": query, "gl": "ru", "hl": "ru", "num": 10}, "organic", "link"))
+        for query in dict.fromkeys(serper_queries)
     ] + [
         ("Tavily", ("https://api.tavily.com/search", "Authorization: Bearer ", credentials_dir / "comment-tavily.key",
                     {"query": query, "include_domains": ["t.me"], "search_depth": "basic", "max_results": 20},
