@@ -506,7 +506,7 @@ class Accounts:
         except CancelledError as error:
             raise TelegramError("Соединение с Telegram прервалось.") from error
 
-    async def _search_comment_sources(self, account_id, search, items, youtube):
+    async def _search_comment_sources(self, account_id, search, items, youtube, on_unavailable):
         from comment_sources import collect
         from telethon import errors
 
@@ -514,7 +514,7 @@ class Accounts:
         if client is None or not client.is_connected():
             raise TelegramError("Аккаунт поиска сейчас не подключён.", 409)
         try:
-            return await asyncio.wait_for(collect(client, search, items, youtube), timeout=70)
+            return await asyncio.wait_for(collect(client, search, items, youtube, on_unavailable=on_unavailable), timeout=70)
         except errors.FloodWaitError as error:
             await self.note_restriction(account_id, error, "group")
             raise TelegramError(f"Telegram ограничил поиск на {error.seconds} сек.", 429, error.seconds) from error
@@ -525,7 +525,7 @@ class Accounts:
                 return
             raise ValueError("Поиск каналов временно недоступен. Попробуй позже.") from error
 
-    def search_comment_sources(self, search, items, youtube):
+    def search_comment_sources(self, search, items, youtube, on_unavailable):
         loop = self.loop
         if loop is None or not loop.is_running():
             raise ValueError("Подключение аккаунтов для поиска остановлено.")
@@ -533,7 +533,7 @@ class Accounts:
             if account["status"] != "ready":
                 continue
             future = asyncio.run_coroutine_threadsafe(
-                self._serialized(account["id"], self._search_comment_sources, search, items, youtube), loop)
+                self._serialized(account["id"], self._search_comment_sources, search, items, youtube, on_unavailable), loop)
             try:
                 return future.result(timeout=75)
             except TelegramError as error:

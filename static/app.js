@@ -37,7 +37,7 @@ const badge = (text, tone = "") => `<span class="status ${tone}">${e(text)}</spa
 const reviewBadge = (review) => badge(reviewLabels[review] || review, review === "approved" ? "good" : review === "waiting" ? "wait" : "neutral");
 const option = (value, title, selected) => `<option value="${e(value)}" ${String(value) === String(selected) ? "selected" : ""}>${e(title)}</option>`;
 const operatorOptions = (selected, empty) => option("", empty, selected) + state.data.operators.map((item) => option(item.id, item.name, selected)).join("");
-const heading = (title, copy, action = "") => `<div class="page-head"><div><h1>${title}</h1><p>${copy}</p></div>${action}</div>`;
+const heading = (title, copy, action = "") => `<div class="page-head"><div><h1>${title}</h1>${copy ? `<p>${copy}</p>` : ""}</div>${action}</div>`;
 let toastTimer;
 let renderToken = 0;
 

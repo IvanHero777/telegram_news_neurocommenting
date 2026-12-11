@@ -690,7 +690,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response(200, self.app.neurocomments.add_channel(self.app.client, data, owner))
             if path == "/api/neurocomments/search":
                 topic = comment_field(data, "topic", 100, "Укажи тематику, до 100 символов.")
-                channels = find_channels(self.app.accounts, self.app.proxy_gate, topic)
+                channels = find_channels(self.app.accounts, self.app.proxy_gate, topic,
+                                         self.app.neurocomments.record_discussions)
                 started = None
                 if data.get("start_personal_cycles") is True:
                     started = self.app.account_comments.enqueue_from_search(channels, owner)

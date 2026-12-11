@@ -146,7 +146,7 @@ class SourcePass:
             await asyncio.gather(self.youtube_task, return_exceptions=True)
 
 
-async def collect(client, search, items, youtube, *, on_found=None, progress: SourcePass | None = None):
+async def collect(client, search, items, youtube, *, on_found=None, on_unavailable=None, progress: SourcePass | None = None):
     cfg = search["filters"]
     groups = search["kind"] == "groups"
     continuous = search.get('deadline_at') is not None
@@ -228,6 +228,7 @@ async def collect(client, search, items, youtube, *, on_found=None, progress: So
                     members = getattr(ent, "participants_count", None)
                     metadata = words(f"{title} {name} {about}")
                     topic_ok = any(term and term <= metadata for term in required)
+                    full = None
                     full_needed = (members is None or not topic_ok or not city_terms <= metadata
                                    or not groups or bool(excluded and not about))
                     if full_needed:
@@ -255,9 +256,6 @@ async def collect(client, search, items, youtube, *, on_found=None, progress: So
                     recent = [m for m in await client.get_messages(ent, limit=12 if groups else 8)
                               if getattr(m, "date", None) and not getattr(m, "action", None)]
                     newest = max((m.date for m in recent), default=None)
-                    if not fresh_enough(newest, cfg.get("source_days", 0) * 24):
-                        misses["activity"] += 1
-                        continue
                     texts = [" ".join((getattr(m, "message", "") or "").lower().split()) for m in recent]
                     if groups and len(texts) >= 8 and max((texts.count(t) for t in texts if t), default=0) >= len(texts) * .75:
                         misses["spam"] += 1
@@ -265,9 +263,21 @@ async def collect(client, search, items, youtube, *, on_found=None, progress: So
                     if not cfg.get("direct") and not topic_ok and not any(term and term <= words(text) for term in required for text in texts):
                         misses["topic"] += 1
                         continue
-                    comments = not groups and any(getattr(getattr(m, "replies", None), "comments", False) for m in recent)
-                    if cfg.get("comments_only") and not groups and not comments:
-                        misses["comments"] += 1
+                    channel_id = str(utils.get_peer_id(ent))
+                    comments = False
+                    if not groups:
+                        linked = bool(getattr(full, "linked_chat_id", None))
+                        if recent:
+                            album = getattr(recent[0], "grouped_id", None)
+                            latest = [post for post in recent if getattr(post, "grouped_id", None) == album] if album else recent[:1]
+                            comments = linked and any(getattr(getattr(post, "replies", None), "comments", False) for post in latest)
+                        if cfg.get("comments_only") and not comments:
+                            misses["comments"] += 1
+                            if on_unavailable and (not linked or recent):
+                                on_unavailable({"chat_id": channel_id, "title": title, "username": name})
+                            continue
+                    if not fresh_enough(newest, cfg.get("source_days", 0) * 24):
+                        misses["activity"] += 1
                         continue
                     account_error = None
                     if groups and not about and not full_needed and progress.about_budget > 0:
@@ -284,7 +294,7 @@ async def collect(client, search, items, youtube, *, on_found=None, progress: So
                             pass
                         finally:
                             progress.about_budget -= loop.time() - start
-                    items[name] = {"chat_id": str(utils.get_peer_id(ent)), "username": name,
+                    items[name] = {"chat_id": channel_id, "username": name,
                                    "name": title, "url": f"https://t.me/{name}", "members": members,
                                    "description": about.strip()[:1024], "last_activity": newest.isoformat() if newest else None,
                                    "sources": ["Telegram" if ent.id in progress.telegram_hits else "YouTube"],

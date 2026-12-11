@@ -22,6 +22,12 @@ CREATE TABLE IF NOT EXISTS comment_channels (
     approval TEXT NOT NULL,
     archived INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS comment_unavailable_discussions (
+    channel_id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    username TEXT NOT NULL,
+    checked_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS comment_drafts (
     id INTEGER PRIMARY KEY,
     channel_id INTEGER NOT NULL REFERENCES comment_channels(chat_id),
@@ -143,13 +149,28 @@ class Neurocomments:
                 ORDER BY d.id DESC
             """)]
             unique = con.execute("SELECT count(DISTINCT visitor) FROM comment_starts").fetchone()[0]
+            unavailable = [dict(row) for row in con.execute("""
+                SELECT CAST(channel_id AS TEXT) AS chat_id, title, username, checked_at
+                FROM comment_unavailable_discussions ORDER BY checked_at DESC, title
+            """)]
         for channel in channels:
             channel["chat_id"] = str(channel["chat_id"])
             channel.pop("discussion_id")
         for draft in drafts:
             draft["link"] = f"https://t.me/{self.username}?start={draft.pop('code')}"
             draft.pop("channel_id")
-        return {"channels": channels, "drafts": drafts, "unique": unique}
+        return {"channels": channels, "drafts": drafts, "unique": unique, "unavailable_discussions": unavailable}
+
+    def record_discussions(self, available, unavailable):
+        now = time.time()
+        with self.store.connect(immediate=True) as con:
+            con.executemany("""
+                INSERT INTO comment_unavailable_discussions VALUES (?, ?, ?, ?)
+                ON CONFLICT(channel_id) DO UPDATE SET title=excluded.title,
+                    username=excluded.username, checked_at=excluded.checked_at
+            """, ((row["chat_id"], row["title"], row["username"], now) for row in unavailable))
+            con.executemany("DELETE FROM comment_unavailable_discussions WHERE channel_id=?",
+                            ((row["chat_id"],) for row in available))
 
     def add_channel(self, client, data, owner, *, expected_chat_id=None):
         if type(owner) is not int or owner <= 0:

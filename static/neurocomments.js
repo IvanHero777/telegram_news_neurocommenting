@@ -6,11 +6,11 @@ const commentHistory = {account: "", result: ""};
 const commentTabs = [["search", "Поиск каналов"], ["used", "Использованные каналы"]];
 
 async function neurocommentsView() {
-  const {channels, personal} = await request("neurocomments");
+  const {channels, personal, unavailable_discussions = []} = await request("neurocomments");
   const tabs = commentTabs.map(([key, label]) => `<button class="btn ${key === neurocommentsTab ? "primary" : ""}"
     type="button" data-comment-tab="${key}" aria-pressed="${key === neurocommentsTab}">${label}</button>`).join("");
   const panel = neurocommentsTab === "used"
-    ? usedCommentChannels(personal.cycles.filter((cycle) => cycle.phase === "done"))
+    ? usedCommentChannels(personal.cycles.filter((cycle) => cycle.phase === "done"), unavailable_discussions)
     : commentChannelSearch(channels, personal.cycles);
   return `${heading("Нейрокомментинг")}
     <div class="actions" aria-label="Разделы нейрокомментинга">${tabs}</div>${panel}`;
@@ -49,22 +49,25 @@ function commentChannelSearch(channels, cycles) {
   </section>`;
 }
 
-function usedCommentChannels(cycles) {
+function usedCommentChannels(cycles, unavailable) {
   const accounts = new Map(cycles.map((cycle) => [cycle.account_id, cycle.account_name]));
   const {account, result} = commentHistory;
   const visible = cycles.filter((cycle) => (!account || cycle.account_id === account)
     && (!result || commentCycleResult(cycle) === result));
+  const visibleUnavailable = !account && (!result || result === "unavailable") ? unavailable : [];
+  const hasHistory = cycles.length || unavailable.length;
   return `<section class="card stack"><h2>Использованные каналы</h2>
-    ${cycles.length ? `<div class="actions">
+    ${hasHistory ? `<div class="actions">
       <label>Аккаунт<select id="comment-account-filter">${option("", "Все аккаунты", account)}
         ${Array.from(accounts, ([id, name]) => option(id, name, account)).join("")}</select></label>
       <label>Итог<select id="comment-result-filter">
         ${option("", "Все результаты", result)}
         ${option("sent", "Получилось написать", result)}
-        ${option("unsent", "Не получилось написать", result)}</select></label>
+        ${option("unsent", "Не получилось написать", result)}
+        ${option("unavailable", "Обсуждение недоступно", result)}</select></label>
     </div>` : ""}
-    ${visible.length ? commentCycleTable(visible) : `<p class="muted">${cycles.length
-      ? "По этому фильтру каналов нет." : "Завершённых циклов пока нет."}</p>`}
+    ${visible.length || visibleUnavailable.length ? commentCycleTable(visible, visibleUnavailable) : `<p class="muted">${hasHistory
+      ? "По этому фильтру каналов нет." : "Использованных каналов пока нет."}</p>`}
     <div class="actions"><button class="btn" type="button" data-comment-refresh>Обновить</button></div>
   </section>`;
 }
@@ -77,14 +80,17 @@ function commentChannelLink({username, title}) {
   return username ? `<a href="https://t.me/${e(username)}" target="_blank" rel="noopener">${e(title)}</a>` : e(title);
 }
 
-function commentCycleTable(cycles) {
+function commentCycleTable(cycles, unavailable = []) {
   const rows = cycles.map((cycle) => `<tr>
     <td>${commentChannelLink(cycle)}</td><td>${e(cycle.account_name)}</td>
     <td>${e(personalCycleStatus(cycle))}<span class="secondary">${e(cycle.detail)}</span></td>
     <td>${fmt(cycle.successful_replies)} / 2</td>
   </tr>`).join("");
+  const closed = unavailable.map((channel) => `<tr>
+    <td>${commentChannelLink(channel)}</td><td>—</td><td>Обсуждение недоступно</td><td>—</td>
+  </tr>`).join("");
   return `<div class="table-scroll"><table><thead><tr><th>Канал</th><th>Аккаунт</th><th>Состояние</th><th>Комментарии</th></tr></thead>
-    <tbody>${rows}</tbody></table></div>`;
+    <tbody>${rows}${closed}</tbody></table></div>`;
 }
 
 function personalCycleStatus(cycle) {

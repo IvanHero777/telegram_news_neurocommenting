@@ -12,7 +12,7 @@ _lock = threading.Lock()
 _cache = {}
 
 
-def find_channels(accounts, gate, topic):
+def find_channels(accounts, gate, topic, record_discussions):
     direct = sorted(handles(topic) | set(re.findall(r"@([A-Za-z][A-Za-z0-9_]{3,31})\b", topic)))[:1]
     if len(topic.strip()) < 3:
         raise ValueError("Укажи тематику канала или его @username.")
@@ -40,14 +40,20 @@ def find_channels(accounts, gate, topic):
         return await asyncio.to_thread(youtube_lookup, queries)
 
     items = {}
+    unavailable = {}
+
+    def closed(channel):
+        unavailable[channel["chat_id"]] = channel
+
     search = {"kind": "channels", "filters": {
         "keywords": topic, "source_days": 0 if direct else 30, "comments_only": True,
         "direct": direct[0] if direct else None,
     }}
-    accounts.search_comment_sources(search, items, youtube)
+    accounts.search_comment_sources(search, items, youtube, closed)
     gate.require()
     channels = [dict(item, title=item["name"]) for item in items.values()]
-    if channels:
+    record_discussions(channels, unavailable.values())
+    if channels or unavailable:
         with _lock:
             if len(_cache) >= 64:
                 _cache.pop(next(iter(_cache)))
