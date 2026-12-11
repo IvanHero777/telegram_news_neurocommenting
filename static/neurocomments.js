@@ -3,10 +3,9 @@
 let neurocommentsTab = "channels";
 const commentSearches = {
   channels: {topic: "", results: null},
-  replies: {topic: "", results: null},
   personal: {topic: "", results: null, started: null},
 };
-const commentTabs = [["channels", "Площадки"], ["replies", "Автоответы"], ["drafts", "Черновики"],
+const commentTabs = [["channels", "Площадки"], ["drafts", "Черновики"],
   ["used", "Использованные каналы"], ["personal", "Циклы аккаунтов"], ["stats", "Переходы"]];
 const commentStatus = {draft: "Черновик", approved: "Одобрен", published: "Опубликован"};
 
@@ -14,7 +13,7 @@ async function neurocommentsView() {
   const {channels, drafts, unique, personal} = await request("neurocomments");
   const tabs = commentTabs.map(([key, label]) => `<button class="btn ${key === neurocommentsTab ? "primary" : ""}"
     type="button" data-comment-tab="${key}" aria-pressed="${key === neurocommentsTab}">${label}</button>`).join("");
-  const panels = {channels: () => commentChannels(channels), replies: () => commentAutoReplies(channels),
+  const panels = {channels: () => commentChannels(channels),
     drafts: () => commentDrafts(channels, drafts),
     used: () => usedCommentChannels(channels), personal: () => commentPersonalCycles(channels, personal),
     stats: () => commentAnalytics(drafts, unique)};
@@ -23,15 +22,15 @@ async function neurocommentsView() {
 }
 
 function commentPersonalCycles(channels, {accounts, cycles}) {
-  const active = channels.filter((channel) => !channel.archived && !channel.auto_reply);
+  const active = channels.filter((channel) => !channel.archived);
   const channelOptions = active.map((channel) => option(channel.chat_id, channel.title, "")).join("");
   const accountOptions = accounts.map((account) => option(account.id, account.name, "")).join("");
   const form = active.length && accounts.length ? `
     <form data-comment-action="account-cycle" class="stack">
       <label>Канал<select name="channel_id" required>${option("", "Выбери площадку", "")}${channelOptions}</select></label>
       <label>Telegram-аккаунт<select name="account_id" required>${option("", "Выбери аккаунт", "")}${accountOptions}</select></label>
-      <div class="actions"><button type="submit" class="btn primary">Разрешить два автоответа и запустить</button></div>
-    </form>` : '<p class="muted">Добавь свою площадку и подключи личный аккаунт. На площадке должен быть выключен режим ответов от имени бота.</p>';
+      <div class="actions"><button type="submit" class="btn primary">Разрешить два комментария и запустить</button></div>
+    </form>` : '<p class="muted">Добавь свою площадку и подключи личный аккаунт.</p>';
   const totals = new Map(accounts.map((account) => [account.id, {name: account.name, channels: 0, groups: 0, replies: 0}]));
   const rows = cycles.map((cycle) => {
     const total = totals.get(cycle.account_id) || {name: cycle.account_name, channels: 0, groups: 0, replies: 0};
@@ -90,8 +89,7 @@ function commentChannelTable(channels, title, empty, filterResult = false) {
       ? `<a href="https://t.me/${e(channel.username)}" target="_blank" rel="noopener">${e(channel.title)}</a>`
       : e(channel.title)}<span class="secondary">${channel.username ? "@" + e(channel.username) : e(channel.chat_id)}</span></td>
     <td>${fmt(channel.published)}</td>
-    <td>${channel.archived ? badge("В архиве") : `${badge(channel.auto_reply ? "Автоответы включены" : "Автоответы выключены")}
-      <form id="comment-channel-${e(channel.chat_id)}"
+    <td>${channel.archived ? badge("В архиве") : `<form id="comment-channel-${e(channel.chat_id)}"
       data-comment-action="archive" data-id="${e(channel.chat_id)}"><button class="btn">В архив</button></form>`}</td>
     </tr>`).join("");
   return `<section class="card stack"><h2>${e(title)}</h2>
@@ -106,22 +104,6 @@ function commentChannelTable(channels, title, empty, filterResult = false) {
   </section>`;
 }
 
-function commentAutoReplies(channels) {
-  const cards = channels.filter((channel) => !channel.archived).map((channel) => `<section class="card stack">
-    <h3>${e(channel.title)}</h3>
-    ${badge(channel.auto_reply ? "Включены" : "Выключены", channel.auto_reply ? "good" : "neutral")}
-    <form class="actions" data-comment-action="auto-reply" data-id="${e(channel.chat_id)}">
-      <input type="hidden" name="enabled" value="${!channel.auto_reply}">
-      <button class="btn ${channel.auto_reply ? "" : "primary"}">${channel.auto_reply ? "Выключить автоответы" : "Включить автоответы"}</button>
-    </form>
-  </section>`).join("");
-  return `${commentChannelSearch("replies")}
-  <section class="card stack"><h2>Автоответы на посты</h2>
-    <p>Бот отвечает на первый пост с текстом или подписью, пропускает два поста и отвечает на следующий пост с текстом. Затем площадка переходит в «Использованные каналы».</p>
-    ${cards ? "" : '<p class="muted">Пока нет подключённых каналов.</p><div class="actions"><button type="button" class="btn primary" data-comment-add-channel>Добавить канал</button></div>'}
-  </section>${cards}`;
-}
-
 function usedCommentChannels(channels) {
   return commentChannelTable(channels.filter((channel) => channel.published > 0 || channel.archived),
     "Использованные каналы", "Здесь появятся площадки с опубликованными ответами и архивные каналы.", true);
@@ -129,18 +111,14 @@ function usedCommentChannels(channels) {
 
 function commentChannelSearch(mode) {
   const {topic, results, started} = commentSearches[mode];
-  const activate = mode === "replies";
   const personal = mode === "personal";
-  const action = personal ? "Найти площадки и запустить циклы" : activate ? "Найти и включить автоответы" : "Найти каналы";
+  const action = personal ? "Найти площадки и запустить циклы" : "Найти каналы";
   const found = (results || []).map((channel) => `<tr>
     <td><a href="https://t.me/${e(channel.username)}" target="_blank" rel="noopener">${e(channel.title)}</a>
       <span class="secondary">@${e(channel.username)}</span></td>
     <td>${e(channel.description)}<span class="secondary">${e(channel.sources.join(", "))}</span></td>
     <td>${fmt(channel.members)}</td><td>${fmt(channel.relevant_posts)}</td>
-    <td>${activate ? badge(channel.reply_note, channel.reply_status === "enabled" ? "good" : "neutral") : ""}
-      ${!activate || channel.reply_status === "unregistered"
-        ? `<button class="btn" type="button" data-comment-select="${e(channel.username)}">${activate ? "Добавить" : "Выбрать"}</button>`
-        : ""}</td>
+    <td><button class="btn" type="button" data-comment-select="${e(channel.username)}">Выбрать</button></td>
     </tr>`).join("");
   return `<form data-comment-action="search" data-comment-search="${mode}" class="card stack">
     <h2>Поиск каналов по теме</h2>
@@ -149,7 +127,7 @@ function commentChannelSearch(mode) {
     ${personal ? '<p class="muted">Запускаются циклы на подключённых площадках, где у тебя есть права администратора обсуждения.</p>' : ''}
     <div class="actions"><button class="btn primary">${action}</button></div>
     ${personal && started != null ? `<p role="status">Запущено циклов — ${fmt(started)}.</p>` : ""}
-    ${found ? `<div class="table-scroll"><table><thead><tr><th>Канал</th><th>Описание и источники</th><th>Подписчики</th><th>Посты по теме за 7 дней</th><th>${activate ? "Автоответы" : ""}</th></tr></thead>
+    ${found ? `<div class="table-scroll"><table><thead><tr><th>Канал</th><th>Описание и источники</th><th>Подписчики</th><th>Посты по теме за 7 дней</th><th></th></tr></thead>
       <tbody>${found}</tbody></table></div>` : results ? '<p class="muted">По этой теме не нашлось каналов с обсуждениями.</p>' : ''}
   </form>`;
 }
@@ -247,7 +225,7 @@ document.addEventListener("click", (event) => {
     perform(refresh, () => render(false));
     return;
   }
-  const addChannel = event.target.closest("[data-comment-add-channel], [data-comment-select]");
+  const addChannel = event.target.closest("[data-comment-select]");
   if (addChannel) {
     perform(addChannel, async () => {
       if (neurocommentsTab !== "channels") {
@@ -287,16 +265,14 @@ document.addEventListener("submit", (event) => {
   const id = form.dataset.id;
   const paths = {search: "search", channel: "channel", draft: "draft", archive: `channel/${id}/archive`,
     "account-cycle": "account-cycle",
-    "auto-reply": `channel/${id}/auto-reply`,
     approve: `draft/${id}/approve`, published: `draft/${id}/published`};
   perform(event.submitter, async () => {
     const fields = Object.fromEntries(new FormData(form));
-    if (action === "auto-reply") fields.enabled = fields.enabled === "true";
     if (action === "draft" && !fields.body.trim()) throw new Error("Добавь текст комментария.");
     if (action === "search") {
       const mode = form.dataset.commentSearch;
       const {channels, personal_started} = await request("neurocomments/search", {
-        ...fields, start_replies: mode === "replies", start_personal_cycles: mode === "personal",
+        ...fields, start_personal_cycles: mode === "personal",
       });
       commentSearches[mode] = {topic: fields.topic.trim(), results: channels, started: personal_started};
       if (state.view === "neurocomments" && neurocommentsTab === mode) await render(false);

@@ -1,4 +1,4 @@
-"""Comment drafts, automatic replies for configured discussions, and attributed bot starts."""
+"""Comment drafts, channel registration, and attributed bot starts."""
 
 import hashlib
 import hmac
@@ -8,7 +8,6 @@ import time
 from urllib.parse import urlsplit
 
 from groq_ai import complete_text
-from telegram_bot import TelegramError
 
 
 START_PREFIX = "nc_"
@@ -124,14 +123,14 @@ class Neurocomments:
         self.username = username
         with store.connect() as con:
             con.executescript(SCHEMA)
-            con.execute("UPDATE comment_auto_replies SET state='queued' WHERE state='working'")
+            con.execute("DELETE FROM comment_auto_channels")
+            con.execute("UPDATE comment_auto_replies SET state='skipped', context='' WHERE state IN ('queued','working')")
             con.execute("UPDATE comment_auto_replies SET state='uncertain', context='' WHERE state='sending'")
-            self.finish_completed_cycles(con)
 
     def overview(self):
         with self.store.connect() as con:
             channels = [dict(row) for row in con.execute("""
-                SELECT c.*, EXISTS(SELECT 1 FROM comment_auto_channels a WHERE a.channel_id=c.chat_id) AS auto_reply,
+                SELECT c.*,
                     (SELECT count(*) FROM comment_drafts d WHERE d.channel_id=c.chat_id AND d.status='published')
                     + (SELECT count(*) FROM comment_auto_replies r WHERE r.channel_id=c.chat_id AND r.state='sent')
                     AS published
@@ -167,9 +166,6 @@ class Neurocomments:
             raise ValueError("Добавить канал может администратор его группы обсуждений.")
         approval = "Подтверждено через Telegram"
         with self.store.connect(immediate=True) as con:
-            previous = con.execute("SELECT discussion_id FROM comment_channels WHERE chat_id=?", (chat["id"],)).fetchone()
-            if previous and previous["discussion_id"] != discussion:
-                self.disable_auto_reply(con, chat["id"])
             con.execute("""
                 INSERT INTO comment_channels(chat_id,title,username,discussion_id,approval) VALUES(?,?,?,?,?)
                 ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title,username=excluded.username,
@@ -177,179 +173,6 @@ class Neurocomments:
             """, (chat["id"], (chat.get("title") or str(chat["id"]))[:240],
                   chat.get("username") or "", discussion, approval))
         return {"title": chat.get("title") or str(chat["id"])}
-
-    def set_auto_reply(self, client, bot_id, channel_id, enabled):
-        if type(enabled) is not bool:
-            raise ValueError("Укажи, включать ли автоответы.")
-        if not enabled:
-            with self.store.connect(immediate=True) as con:
-                self.disable_auto_reply(con, channel_id)
-                self.finish_completed_cycles(con)
-            return
-        if client is None or type(bot_id) is not int:
-            raise ValueError("Бот ещё подключается к Telegram.")
-        with self.store.connect() as con:
-            channel = con.execute("SELECT discussion_id FROM comment_channels WHERE chat_id=? AND archived=0",
-                                  (channel_id,)).fetchone()
-        if channel is None:
-            raise ValueError("Выбери действующую площадку.")
-        discussion = channel["discussion_id"]
-        if client.call("getChat", {"chat_id": channel_id}).get("linked_chat_id") != discussion:
-            raise ValueError("Привязанная группа изменилась. Добавь канал заново.")
-        self.require_discussion_access(client, bot_id, discussion)
-        with self.store.connect(immediate=True) as con:
-            if not con.execute("SELECT 1 FROM comment_channels WHERE chat_id=? AND discussion_id=? AND archived=0",
-                               (channel_id, discussion)).fetchone():
-                raise ValueError("Площадка изменилась. Проверь настройки канала.")
-            if con.execute("SELECT 1 FROM sqlite_master WHERE name='comment_account_cycles'").fetchone():
-                if con.execute("SELECT 1 FROM comment_account_cycles WHERE channel_id=? AND phase<>'done'",
-                               (channel_id,)).fetchone():
-                    raise ValueError("На площадке уже выполняется цикл личного аккаунта.")
-            con.execute("INSERT OR IGNORE INTO comment_auto_channels VALUES (?,?)", (channel_id, int(time.time())))
-
-    def start_auto_replies_for_results(self, client, bot_id, gate, channels):
-        with self.store.connect() as con:
-            registered = {str(row["chat_id"]): row["archived"] for row in con.execute("""
-                SELECT chat_id, archived FROM comment_channels WHERE LENGTH(TRIM(approval))>0
-            """)}
-        results = []
-        for channel in channels:
-            channel_id = channel["chat_id"]
-            status, note = "unregistered", "Добавь площадку."
-            if registered.get(channel_id):
-                status, note = "archived", "Площадка в архиве."
-            elif channel_id in registered:
-                try:
-                    gate.require()
-                    self.set_auto_reply(client, bot_id, int(channel_id), True)
-                    status, note = "enabled", "Автоответы включены."
-                except (TelegramError, ValueError) as error:
-                    status, note = "unavailable", str(error)[:200]
-            results.append({**channel, "reply_status": status, "reply_note": note})
-        return results
-
-    @staticmethod
-    def require_discussion_access(client, bot_id, discussion):
-        _, access = client.chat_access(discussion, bot_id)
-        if access != "ready":
-            raise ValueError("У бота нет права отправлять сообщения в группе обсуждения.")
-    @staticmethod
-    def disable_auto_reply(con, channel_id):
-        con.execute("DELETE FROM comment_auto_channels WHERE channel_id=?", (channel_id,))
-        con.execute("""
-            UPDATE comment_auto_replies SET state='skipped', context=''
-            WHERE channel_id=? AND state IN ('queued','working')
-        """, (channel_id,))
-
-    def queue_auto_reply(self, message):
-        origin = message.get("forward_origin") or {}
-        if message.get("is_automatic_forward") is not True or origin.get("type") != "channel":
-            return
-        channel = (origin.get("chat") or {}).get("id")
-        discussion = (message.get("chat") or {}).get("id")
-        post_id, message_id, posted_at = origin.get("message_id"), message.get("message_id"), origin.get("date")
-        context = (message.get("text") or message.get("caption") or "").strip()[:3500]
-        if not all(type(value) is int for value in (channel, discussion, post_id, message_id, posted_at)):
-            return
-        album = message.get("media_group_id")
-        post_key = f"album:{album}" if album else str(post_id)
-        with self.store.connect(immediate=True) as con:
-            eligible = con.execute("""
-                SELECT 1 FROM comment_channels c
-                JOIN comment_auto_channels a ON a.channel_id=c.chat_id
-                WHERE c.chat_id=? AND c.discussion_id=? AND c.archived=0 AND a.enabled_at<=?
-            """, (channel, discussion, posted_at)).fetchone()
-            if not eligible:
-                return
-            seen = con.execute("SELECT COUNT(*) FROM comment_cycle_posts WHERE channel_id=?", (channel,)).fetchone()[0]
-            reply_due = seen in (0, 3)
-            if seen >= 4 or (reply_due and not context):
-                return
-            fresh = con.execute("INSERT OR IGNORE INTO comment_cycle_posts VALUES (?,?)", (channel, post_key)).rowcount
-            if fresh and reply_due:
-                con.execute("""
-                    INSERT OR IGNORE INTO comment_auto_replies(channel_id,post_id,discussion_id,message_id,context)
-                    VALUES(?,?,?,?,?)
-                """, (channel, post_id, discussion, message_id, context))
-
-    @staticmethod
-    def finish_completed_cycles(con):
-        con.execute("""
-            UPDATE comment_channels SET archived=1 WHERE archived=0 AND chat_id IN (
-                SELECT channel_id FROM comment_cycle_posts GROUP BY channel_id HAVING COUNT(*)=4
-            ) AND NOT EXISTS (
-                SELECT 1 FROM comment_auto_replies r WHERE r.channel_id=comment_channels.chat_id
-                AND r.state IN ('queued','working','sending')
-            )
-        """)
-        con.execute("DELETE FROM comment_auto_channels WHERE channel_id IN (SELECT chat_id FROM comment_channels WHERE archived=1)")
-
-    def process_auto_reply(self, client, bot_id, data_dir, gate):
-        gate.require()
-        with self.store.connect(immediate=True) as con:
-            row = con.execute("""
-                SELECT r.* FROM comment_auto_replies r JOIN comment_auto_channels a USING(channel_id)
-                JOIN comment_channels c ON c.chat_id=r.channel_id AND c.discussion_id=r.discussion_id
-                WHERE r.state='queued' AND c.archived=0 AND r.next_at<=?
-                ORDER BY r.next_at,r.rowid LIMIT 1
-            """, (time.time(),)).fetchone()
-            if row is None:
-                return
-            key = row["channel_id"], row["post_id"]
-            con.execute("UPDATE comment_auto_replies SET state='working' WHERE channel_id=? AND post_id=?", key)
-        sending = False
-        state, detail, next_at = "skipped", "", 0
-        try:
-            text = compose_reply(data_dir, gate, row["context"], automatic=True)
-            if text.upper().rstrip(".! ") == "ПРОПУСК" or re.search(
-                    r"https?://|@\w+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", text, re.I):
-                return
-            self.require_discussion_access(client, bot_id, row["discussion_id"])
-            gate.require()
-            with self.store.connect(immediate=True) as con:
-                sending = bool(con.execute("""
-                    UPDATE comment_auto_replies SET state='sending'
-                    WHERE channel_id=? AND post_id=? AND state='working' AND EXISTS (
-                        SELECT 1 FROM comment_channels c JOIN comment_auto_channels a ON a.channel_id=c.chat_id
-                        WHERE c.chat_id=? AND c.archived=0 AND c.discussion_id=?
-                    )
-                """, (*key, row["channel_id"], row["discussion_id"])).rowcount)
-            if not sending:
-                return
-            result = client.call("sendMessage", {
-                "chat_id": row["discussion_id"], "text": text,
-                "reply_parameters": {"message_id": row["message_id"], "allow_sending_without_reply": False},
-                "link_preview_options": {"is_disabled": True},
-            })
-            if isinstance(result, dict) and type(result.get("message_id")) is int:
-                state = "sent"
-            else:
-                state, detail = "uncertain", "Telegram не подтвердил отправку."
-        except TelegramError as error:
-            if error.code == 429:
-                state, next_at = "queued", time.time() + max(error.retry_after, 1)
-            elif not gate.ready.is_set() and not sending:
-                state = "queued"
-            else:
-                state = "uncertain" if sending and not 400 <= error.code < 500 else "failed"
-            detail = str(error)
-        except (ValueError, OSError) as error:
-            if sending:
-                state = "uncertain"
-            else:
-                state = "failed" if gate.ready.is_set() else "queued"
-            detail = str(error)
-        finally:
-            with self.store.connect(immediate=True) as con:
-                con.execute("""
-                    UPDATE comment_auto_replies SET state=?, next_at=?,
-                        context=CASE WHEN ?='queued' THEN context ELSE '' END
-                    WHERE channel_id=? AND post_id=? AND state IN ('working','sending')
-                """, (state, next_at, state, *key))
-                if detail:
-                    self.store._event(con, "neurocomments", f"Автоответ к посту {row['post_id']}: {detail[:160]}")
-                self.finish_completed_cycles(con)
-        return next_at
 
     def draft_context(self, data):
         try:
@@ -378,7 +201,6 @@ class Neurocomments:
     def archive(self, channel_id):
         with self.store.connect(immediate=True) as con:
             con.execute("UPDATE comment_channels SET archived=1 WHERE chat_id=?", (channel_id,))
-            self.disable_auto_reply(con, channel_id)
 
     def approve(self, draft_id, data):
         body = field(data, "body", 900, "Введи комментарий до 900 символов.")

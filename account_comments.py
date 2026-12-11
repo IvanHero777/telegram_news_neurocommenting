@@ -85,11 +85,6 @@ class AccountComments:
                 SELECT 1 FROM comment_channels WHERE chat_id=? AND archived=0 AND discussion_id=?
             """, (channel_id, discussion)).fetchone():
                 raise ValueError("Площадка изменилась. Открой её заново.")
-            if con.execute("SELECT 1 FROM comment_auto_channels WHERE channel_id=?", (channel_id,)).fetchone():
-                raise ValueError("Сначала выключи ответы от имени бота на этой площадке.")
-            if con.execute("SELECT 1 FROM comment_auto_replies WHERE channel_id=? AND state='sending'",
-                           (channel_id,)).fetchone():
-                raise ValueError("Дождись завершения текущей отправки от имени бота.")
             if from_search and con.execute("SELECT 1 FROM comment_account_cycles WHERE channel_id=?",
                                            (channel_id,)).fetchone():
                 raise ValueError("Для этого канала уже запускали цикл.")

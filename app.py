@@ -367,7 +367,6 @@ class Application:
         chat = message.get("chat") or {}
         sender = message.get("from") or {}
         if chat.get("type") != "private":
-            self.neurocomments.queue_auto_reply(message)
             return
         command = str(message.get("text") or "").split(maxsplit=1)
         if (len(command) == 2 and command[0] in ("/start", f"/start@{EXPECTED_BOT}")
@@ -426,20 +425,6 @@ class Application:
                 f"Аккаунт «{name}» ({pending.stem}) выведен из работы. Telegram вернул PEER_FLOOD."})
             pending.rename(pending.with_suffix(".archived"))
             break
-
-    def comment_reply_loop(self):
-        while not self.stop.wait(2):
-            client, bot_id = self.client, self.bot_id
-            if client is None or bot_id is None or not self.proxy_gate.ready.is_set():
-                continue
-            try:
-                retry_at = self.neurocomments.process_auto_reply(client, bot_id, self.data, self.proxy_gate)
-                if retry_at:
-                    self.stop.wait(max(retry_at - time.time(), 0))
-            except ProxyBlocked:
-                continue
-            except (OSError, sqlite3.Error) as error:
-                print(f"Автоответы: {type(error).__name__}.", flush=True)
 
     def bot_loop(self):
         self.connect_bot(recheck=True)
@@ -715,10 +700,6 @@ class Handler(BaseHTTPRequestHandler):
                 started = None
                 if data.get("start_personal_cycles") is True:
                     started = self.app.account_comments.enqueue_from_search(channels, owner)
-                elif data.get("start_replies") is True:
-                    channels = self.app.neurocomments.start_auto_replies_for_results(
-                        client, self.app.bot_id, self.app.proxy_gate, channels,
-                    )
                 return self.response(200, {"channels": channels, "personal_started": started})
             if path == "/api/neurocomments/generate":
                 self.app.neurocomments.draft_context(data)
@@ -739,10 +720,6 @@ class Handler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/neurocomments/channel/(-100[0-9]{6,15})/archive", path)
             if match:
                 self.app.neurocomments.archive(int(match[1]))
-                return self.response(200, {"ok": True})
-            match = re.fullmatch(r"/api/neurocomments/channel/(-100[0-9]{6,15})/auto-reply", path)
-            if match:
-                self.app.neurocomments.set_auto_reply(self.app.client, self.app.bot_id, int(match[1]), data.get("enabled"))
                 return self.response(200, {"ok": True})
             match = re.fullmatch(r"/api/account-stats/([1-9][0-9]{0,15})/work", path)
             if match:
@@ -864,7 +841,6 @@ def main():
             threading.Thread(target=app.campaign.run, name="campaign", daemon=True),
             threading.Thread(target=app.queue_loop, name="queue", daemon=True),
             threading.Thread(target=app.bot_loop, name="telegram", daemon=True),
-            threading.Thread(target=app.comment_reply_loop, name="comment-replies", daemon=True),
             threading.Thread(target=app.account_comments.run, name="account-comments", daemon=True),
             threading.Thread(target=app.accounts.start, args=(app.stop,), name="accounts", daemon=True),
             threading.Thread(target=discovery_worker, args=(app,), name="discovery", daemon=True),
