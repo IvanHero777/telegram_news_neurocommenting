@@ -151,13 +151,15 @@ class Neurocomments:
             draft.pop("channel_id")
         return {"channels": channels, "drafts": drafts, "unique": unique}
 
-    def add_channel(self, client, data, owner):
+    def add_channel(self, client, data, owner, *, expected_chat_id=None):
         if type(owner) is not int or owner <= 0:
             raise ValueError("Открой мини-приложение в Telegram, чтобы добавить канал.")
         target = channel_target(field(data, "channel", 120, "Укажи канал."))
         chat = client.call("getChat", {"chat_id": target})
         if chat.get("type") != "channel" or type(chat.get("id")) is not int:
             raise ValueError("Этот адрес ведёт не на канал Telegram.")
+        if expected_chat_id is not None and chat["id"] != expected_chat_id:
+            raise ValueError("Канал изменился после поиска.")
         discussion = chat.get("linked_chat_id")
         if type(discussion) is not int or discussion >= 0:
             raise ValueError("К каналу не привязана группа обсуждения.")

@@ -97,23 +97,32 @@ class AccountComments:
                 raise ValueError("Для этого аккаунта и канала уже есть запись в журнале циклов.")
 
     def enqueue_from_search(self, channels, owner):
-        """Start one personal cycle per already configured search result."""
+        """Connect and queue search results after checking the requesting administrator."""
         accounts = [a["id"] for a in self.app.accounts.summary() if a["status"] == "ready"]
-        if not accounts:
+        bot = self.app.client
+        if not accounts or bot is None or type(owner) is not int or owner <= 0:
             return 0
         with self.store.connect() as con:
-            eligible = {row[0] for row in con.execute("""
-                SELECT c.chat_id FROM comment_channels c
-                WHERE c.archived=0 AND c.discussion_id<0 AND trim(c.approval) NOT IN ('', 'search')
-                    AND NOT EXISTS (SELECT 1 FROM comment_account_cycles r WHERE r.channel_id=c.chat_id)
+            registered = {row["chat_id"]: row for row in con.execute("""
+                SELECT c.chat_id, c.archived, c.approval,
+                    EXISTS (SELECT 1 FROM comment_account_cycles r WHERE r.channel_id=c.chat_id) AS used
+                FROM comment_channels c
             """)}
         started = 0
+        seen = set()
         for channel in channels:
             channel_id = int(channel["chat_id"])
-            if channel_id not in eligible:
+            if channel_id in seen:
                 continue
-            eligible.remove(channel_id)
+            seen.add(channel_id)
+            saved = registered.get(channel_id)
+            if saved and (saved["archived"] or saved["used"]):
+                continue
             try:
+                if not saved or saved["approval"].strip() in ("", "search"):
+                    self.app.neurocomments.add_channel(
+                        bot, {"channel": channel.get("username") or str(channel_id)}, owner, expected_chat_id=channel_id,
+                    )
                 self.start(owner, channel_id, accounts[started % len(accounts)], from_search=True)
             except (ValueError, TelegramError) as error:
                 self.store.event("account_comments", f"Цикл поиска для канала {channel_id}: {error}")

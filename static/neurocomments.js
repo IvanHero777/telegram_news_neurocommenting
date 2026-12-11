@@ -11,20 +11,22 @@ async function neurocommentsView() {
     type="button" data-comment-tab="${key}" aria-pressed="${key === neurocommentsTab}">${label}</button>`).join("");
   const panel = neurocommentsTab === "used"
     ? usedCommentChannels(personal.cycles.filter((cycle) => cycle.phase === "done"))
-    : commentChannelSearch(channels, personal.cycles.filter((cycle) => cycle.phase !== "done"));
+    : commentChannelSearch(channels, personal.cycles);
   return `${heading("Нейрокомментинг")}
     <div class="actions" aria-label="Разделы нейрокомментинга">${tabs}</div>${panel}`;
 }
 
-function commentChannelSearch(channels, active) {
+function commentChannelSearch(channels, cycles) {
   const {topic, results, started} = commentSearch;
   const connected = new Map(channels.map((channel) => [channel.chat_id, channel]));
+  const outcomes = new Map(cycles.map((cycle) => [cycle.channel_id, "Уже использован"]));
+  const active = cycles.filter((cycle) => cycle.phase !== "done");
+  for (const cycle of active) outcomes.set(cycle.channel_id, "В работе");
   const found = (results || []).map((channel) => `<tr>
     <td>${commentChannelLink(channel)}</td>
     <td>${fmt(channel.members)}</td>
-    <td>${connected.has(channel.chat_id)
-      ? badge(connected.get(channel.chat_id).archived ? "В архиве" : "Подключён")
-      : `<button class="btn small" type="button" data-comment-connect="${e(channel.username)}">Подключить свой канал</button>`}</td>
+    <td>${badge(outcomes.get(channel.chat_id) ||
+      (connected.get(channel.chat_id)?.archived ? "В архиве" : "Без запуска"))}</td>
     </tr>`).join("");
   const progress = results && `
     <p role="status">${results.length
@@ -34,12 +36,12 @@ function commentChannelSearch(channels, active) {
     <h2>Поиск каналов по теме</h2>
     <label>Тематика или @username<input name="topic" type="search" minlength="3" maxlength="100" required
       value="${e(topic)}" placeholder="Например, биткоин и криптовалюты"></label>
-    <p class="muted">Поиск сразу запускает циклы на подключённых каналах, где ты администратор обсуждения.</p>
+    <p class="muted">На каналах, где ты администратор обсуждения, поиск сразу запускает циклы.</p>
     <div class="actions"><button class="btn primary">Найти каналы и запустить</button></div>
     ${progress || ""}
   </form>
   ${found ? `<section class="card stack"><h2>Найденные каналы</h2>
-    <div class="table-scroll"><table><thead><tr><th>Канал</th><th>Подписчики</th><th>Подключение</th></tr></thead>
+    <div class="table-scroll"><table><thead><tr><th>Канал</th><th>Подписчики</th><th>Статус</th></tr></thead>
     <tbody>${found}</tbody></table></div></section>` : ""}
   <section class="card stack"><h2>В работе</h2>
     ${active.length ? commentCycleTable(active) : '<p class="muted">Активных циклов пока нет.</p>'}
@@ -120,15 +122,6 @@ document.addEventListener("click", (event) => {
   const refresh = event.target.closest("[data-comment-refresh]");
   if (refresh) {
     perform(refresh, () => render(false));
-    return;
-  }
-  const connect = event.target.closest("[data-comment-connect]");
-  if (connect) {
-    perform(connect, async () => {
-      await request("neurocomments/channel", {channel: "@" + connect.dataset.commentConnect});
-      await render(false);
-      notice("Канал подключён. Чтобы запустить цикл, повтори поиск.");
-    });
   }
 });
 
