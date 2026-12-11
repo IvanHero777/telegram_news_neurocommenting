@@ -525,12 +525,12 @@ class Accounts:
                 return
             raise ValueError("Поиск каналов временно недоступен. Попробуй позже.") from error
 
-    def search_comment_sources(self, search, items, youtube, on_unavailable):
+    def search_comment_sources(self, search, items, youtube, on_unavailable, *, account_ids=None):
         loop = self.loop
         if loop is None or not loop.is_running():
             raise ValueError("Подключение аккаунтов для поиска остановлено.")
         for account in self.summary():
-            if account["status"] != "ready":
+            if account["status"] != "ready" or (account_ids is not None and account["id"] not in account_ids):
                 continue
             future = asyncio.run_coroutine_threadsafe(
                 self._serialized(account["id"], self._search_comment_sources, search, items, youtube, on_unavailable), loop)

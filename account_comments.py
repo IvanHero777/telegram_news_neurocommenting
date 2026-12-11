@@ -6,6 +6,7 @@ import sqlite3
 import time
 
 from campaign_telegram import can_write
+from comment_schedule import SCHEMA as SCHEDULE_SCHEMA
 from neurocomments import compose_reply
 from proxy_gate import ProxyBlocked
 from telegram_bot import TelegramError
@@ -60,9 +61,9 @@ class AccountComments:
         self.app = app
         self.store = app.store
         with self.store.connect() as con:
-            con.executescript(SCHEMA)
+            con.executescript(SCHEMA + SCHEDULE_SCHEMA)
 
-    def start(self, owner, channel_id, account_id, *, from_search=False):
+    def start(self, owner, channel_id, account_id, *, from_search=False, run_id=None):
         if type(owner) is not int or owner <= 0:
             raise ValueError("Открой мини-приложение от своего аккаунта Telegram.")
         if account_id not in {account["id"] for account in self.app.accounts.summary()}:
@@ -81,6 +82,10 @@ class AccountComments:
         verify_approval(bot, channel_id, discussion, owner)
         now = time.time()
         with self.store.connect(immediate=True) as con:
+            if run_id is not None and not con.execute(
+                "SELECT 1 FROM comment_search_runs WHERE id=? AND owner=? AND active=1", (run_id, owner)
+            ).fetchone():
+                raise ValueError("Нейрокомментинг остановлен.")
             if not con.execute("""
                 SELECT 1 FROM comment_channels WHERE chat_id=? AND archived=0 AND discussion_id=?
             """, (channel_id, discussion)).fetchone():
@@ -95,10 +100,15 @@ class AccountComments:
             """, (account_id, channel_id, discussion, owner, now, now + WAIT_LIMIT)).rowcount
             if not started:
                 raise ValueError("Для этого аккаунта и канала уже есть запись в журнале циклов.")
+            if run_id is not None:
+                con.execute("INSERT INTO comment_search_run_cycles VALUES (?, ?, ?)",
+                            (account_id, channel_id, run_id))
 
-    def enqueue_from_search(self, channels, owner):
+    def enqueue_from_search(self, channels, owner, *, account_ids=None, run_id=None, offset=0):
         """Connect and queue search results after checking the requesting administrator."""
         accounts = [a["id"] for a in self.app.accounts.summary() if a["status"] == "ready"]
+        if account_ids is not None:
+            accounts = [account for account in account_ids if account in accounts]
         bot = self.app.client
         if not accounts or bot is None or type(owner) is not int or owner <= 0:
             return 0
@@ -118,19 +128,30 @@ class AccountComments:
             saved = registered.get(channel_id)
             if saved and (saved["archived"] or saved["used"]):
                 continue
+            if run_id is not None and not self.search_run_active(run_id):
+                break
             try:
                 if not saved or saved["approval"].strip() in ("", "search"):
                     self.app.neurocomments.add_channel(
                         bot, {"channel": channel.get("username") or str(channel_id)}, owner, expected_chat_id=channel_id,
                     )
-                self.start(owner, channel_id, accounts[started % len(accounts)], from_search=True)
+                self.start(owner, channel_id, accounts[(offset + started) % len(accounts)],
+                           from_search=True, run_id=run_id)
             except (ValueError, TelegramError) as error:
                 self.store.event("account_comments", f"Цикл поиска для канала {channel_id}: {error}")
+                if isinstance(error, TelegramError) and error.retry_after:
+                    if not started:
+                        raise
+                    break
                 continue
             started += 1
         if started:
             self.store.event("account_comments", f"Автозапуск: {started} циклов из поиска.")
         return started
+
+    def search_run_active(self, run_id):
+        with self.store.connect() as con:
+            return con.execute("SELECT 1 FROM comment_search_runs WHERE id=? AND active=1", (run_id,)).fetchone() is not None
 
     def overview(self):
         accounts = self.app.accounts.summary()
@@ -168,9 +189,12 @@ class AccountComments:
     def tick(self):
         with self.store.connect() as con:
             row = con.execute("""
-                SELECT r.*, c.username, c.archived, c.discussion_id AS current_discussion
+                SELECT r.*, c.username, c.archived, c.discussion_id AS current_discussion, s.id AS run_id
                 FROM comment_account_cycles r JOIN comment_channels c ON c.chat_id=r.channel_id
-                WHERE r.phase<>'done' AND r.next_at<=?
+                LEFT JOIN comment_search_run_cycles l ON l.account_id=r.account_id AND l.channel_id=r.channel_id
+                LEFT JOIN comment_search_runs s ON s.id=l.run_id
+                WHERE r.phase<>'done' AND (r.next_at<=? OR
+                    (s.active=0 AND r.phase NOT IN ('leave_discussion', 'leave_channel')))
                 ORDER BY r.next_at, r.rowid LIMIT 1
             """, (time.time(),)).fetchone()
         if row is None:
@@ -178,6 +202,9 @@ class AccountComments:
         job = dict(row)
         phase = job["phase"]
         if phase not in CLEANUP:
+            if job["run_id"] is not None and not self.search_run_active(job["run_id"]):
+                self.finish(job, "cancelled", "Нейрокомментинг остановлен.")
+                return
             if job["archived"] or job["current_discussion"] != job["discussion_id"]:
                 self.finish(job, "cancelled", "Площадка отключена или группа обсуждения изменилась.")
                 return
@@ -237,6 +264,9 @@ class AccountComments:
                 self.update(job, delay=POLL_INTERVAL)
                 return
             verify_approval(bot, job["channel_id"], job["discussion_id"], job["approved_by"])
+            if job.get("run_id") is not None and not self.search_run_active(job["run_id"]):
+                self.finish(job, "cancelled", "Нейрокомментинг остановлен.")
+                return
         result = self.app.accounts.comment_operation(job)
         if phase in ("first_reply", "second_reply"):
             if not result.get("confirmed"):

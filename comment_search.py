@@ -12,15 +12,15 @@ _lock = threading.Lock()
 _cache = {}
 
 
-def find_channels(accounts, gate, topic, record_discussions):
+def find_channels(accounts, gate, topic, record_discussions, *, refresh=False, account_ids=None):
     direct = sorted(handles(topic) | set(re.findall(r"@([A-Za-z][A-Za-z0-9_]{3,31})\b", topic)))[:1]
     if len(topic.strip()) < 3:
         raise ValueError("Укажи тематику канала или его @username.")
-    key = topic.casefold()
+    key = (topic.casefold(), tuple(account_ids or ()))
     gate.require()
     with _lock:
         cached = _cache.get(key)
-    if cached and cached[0] > time.monotonic():
+    if not refresh and cached and cached[0] > time.monotonic():
         return cached[1]
 
     def youtube_lookup(queries):
@@ -49,7 +49,7 @@ def find_channels(accounts, gate, topic, record_discussions):
         "keywords": topic, "source_days": 0 if direct else 30, "comments_only": True,
         "direct": direct[0] if direct else None,
     }}
-    accounts.search_comment_sources(search, items, youtube, closed)
+    accounts.search_comment_sources(search, items, youtube, closed, account_ids=account_ids)
     gate.require()
     channels = [dict(item, title=item["name"]) for item in items.values()]
     record_discussions(channels, unavailable.values())

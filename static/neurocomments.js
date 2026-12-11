@@ -1,22 +1,22 @@
 "use strict";
 
 let neurocommentsTab = "search";
-const commentSearch = {topic: "", results: null, started: 0};
+const commentSearch = {topic: "", results: null, started: 0, accounts: null};
 const commentHistory = {account: "", result: ""};
 const commentTabs = [["search", "Поиск каналов"], ["used", "Использованные каналы"]];
 
 async function neurocommentsView() {
-  const {channels, personal, unavailable_discussions = []} = await request("neurocomments");
+  const {channels, personal, schedule, unavailable_discussions = []} = await request("neurocomments");
   const tabs = commentTabs.map(([key, label]) => `<button class="btn ${key === neurocommentsTab ? "primary" : ""}"
     type="button" data-comment-tab="${key}" aria-pressed="${key === neurocommentsTab}">${label}</button>`).join("");
   const panel = neurocommentsTab === "used"
     ? usedCommentChannels(personal.cycles.filter((cycle) => cycle.phase === "done"), unavailable_discussions)
-    : commentChannelSearch(channels, personal.cycles);
+    : commentChannelSearch(channels, personal.cycles, personal.accounts, schedule);
   return `${heading("Нейрокомментинг")}
     <div class="actions" aria-label="Разделы нейрокомментинга">${tabs}</div>${panel}`;
 }
 
-function commentChannelSearch(channels, cycles) {
+function commentChannelSearch(channels, cycles, accounts, schedule) {
   const {topic, results, started} = commentSearch;
   const connected = new Map(channels.map((channel) => [channel.chat_id, channel]));
   const outcomes = new Map(cycles.map((cycle) => [cycle.channel_id, "Уже использован"]));
@@ -32,14 +32,34 @@ function commentChannelSearch(channels, cycles) {
     <p role="status">${results.length
       ? `Найдено: ${fmt(results.length)}. Запущено циклов: ${fmt(started)}.`
       : "По этой теме не нашлось каналов с обсуждениями."}</p>`;
-  return `<form id="comment-search" class="card stack">
+  const selected = schedule ? schedule.accounts : commentSearch.accounts;
+  const selectors = accounts.map((account) => `<label>
+    <input type="checkbox" name="account" value="${e(account.id)}" ${selected?.includes(account.id) ? "checked" : ""}>
+    ${e(account.name)}</label>`).join("");
+  const form = schedule ? `<section class="card stack" id="comment-schedule-status">
+    <h2>Нейрокомментинг запущен</h2>
+    <p>${e(schedule.topic)} · ${schedule.accounts === null ? "Все подключённые аккаунты" :
+      e(accounts.filter((account) => schedule.accounts.includes(account.id)).map((account) => account.name).join(", "))}</p>
+    <p role="status">${e(schedule.detail || "Поиск в очереди.")}
+      ${schedule.next_at ? ` Следующий поиск — ${e(when(schedule.next_at))}.` : ""}</p>
+    <div class="actions"><button type="button" class="btn" data-comment-stop>Остановить</button></div>
+  </section>` : `<form id="comment-search" class="card stack">
     <h2>Поиск каналов по теме</h2>
     <label>Тематика или @username<input name="topic" type="search" minlength="3" maxlength="100" required
       value="${e(topic)}" placeholder="Например, биткоин и криптовалюты"></label>
-    <p class="muted">На каналах, где ты администратор обсуждения, поиск сразу запускает циклы.</p>
-    <div class="actions"><button class="btn primary">Найти каналы и запустить</button></div>
+    <label>Аккаунты<select name="account_mode" id="comment-account-mode">
+      ${option("all", "Все подключённые", selected === null ? "all" : "selected")}
+      ${option("selected", "Выбрать аккаунты", selected === null ? "all" : "selected")}</select></label>
+    <fieldset id="comment-account-options" ${selected === null ? "hidden" : ""}>
+      <legend>Аккаунты для комментариев</legend>
+      ${selectors || '<p class="muted">Подключённых аккаунтов пока нет.</p>'}
+    </fieldset>
+    <p class="muted">Запуск на каналах, где ты администратор обсуждения. После завершения циклов поиск повторится через 4–8 минут.</p>
+    <div class="actions"><button class="btn primary" value="repeat">Запустить нейрокомментинг</button>
+      <button class="btn" value="once">Найти и запустить один раз</button></div>
     ${progress || ""}
-  </form>
+  </form>`;
+  return `${form}
   ${found ? `<section class="card stack"><h2>Найденные каналы</h2>
     <div class="table-scroll"><table><thead><tr><th>Канал</th><th>Подписчики</th><th>Статус</th></tr></thead>
     <tbody>${found}</tbody></table></div></section>` : ""}
@@ -112,6 +132,10 @@ function personalCycleStatus(cycle) {
 
 document.addEventListener("change", (event) => {
   const {id, value} = event.target;
+  if (id === "comment-account-mode") {
+    $("comment-account-options").hidden = value === "all";
+    return;
+  }
   if (id === "comment-account-filter") commentHistory.account = value;
   else if (id === "comment-result-filter") commentHistory.result = value;
   else return;
@@ -125,6 +149,14 @@ document.addEventListener("click", (event) => {
     perform(tab, () => render(false));
     return;
   }
+  const stop = event.target.closest("[data-comment-stop]");
+  if (stop) {
+    perform(stop, async () => {
+      await request("neurocomments/schedule/stop", {});
+      await render(false);
+    });
+    return;
+  }
   const refresh = event.target.closest("[data-comment-refresh]");
   if (refresh) {
     perform(refresh, () => render(false));
@@ -136,11 +168,27 @@ document.addEventListener("submit", (event) => {
   if (form.id !== "comment-search") return;
   event.preventDefault();
   perform(event.submitter, async () => {
-    const topic = form.elements.namedItem("topic").value.trim();
-    const {channels, personal_started} = await request("neurocomments/search", {
-      topic, start_personal_cycles: true,
-    });
-    Object.assign(commentSearch, {topic, results: channels, started: personal_started});
+    const fields = new FormData(form);
+    const topic = fields.get("topic").trim();
+    const accounts = fields.get("account_mode") === "all" ? null : fields.getAll("account");
+    if (accounts && !accounts.length) throw new Error("Выбери хотя бы один аккаунт.");
+    Object.assign(commentSearch, {topic, accounts});
+    if (event.submitter?.value === "once") {
+      const {channels, personal_started} = await request("neurocomments/search", {
+        topic, accounts, start_personal_cycles: true,
+      });
+      Object.assign(commentSearch, {results: channels, started: personal_started});
+    } else {
+      await request("neurocomments/schedule", {topic, accounts});
+      Object.assign(commentSearch, {results: null, started: 0});
+    }
     if (state.view === "neurocomments" && neurocommentsTab === "search") await render(false);
   });
 });
+
+setInterval(() => {
+  const status = $("comment-schedule-status");
+  if (state.view === "neurocomments" && status && !status.querySelector("button:disabled")) {
+    render(false).catch(() => {});
+  }
+}, 8000);

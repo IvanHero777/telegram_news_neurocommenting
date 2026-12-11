@@ -21,6 +21,7 @@ from account_stats import AccountStats
 from accounts import Accounts
 from campaign import Campaign, MAX_IMAGE, PHOTO_ID
 from catalog import read_catalog
+from comment_schedule import CommentSchedule
 from comment_search import find_channels
 from dialogues import Dialogues
 from groq_ai import draft_text
@@ -71,6 +72,7 @@ class Application:
         self.proxy_gate = ProxyGate(proxy, self.on_proxy_fault)
         self.accounts = Accounts(data_dir, self.inbox, self.account_stats, self.proxy_gate)
         self.account_comments = AccountComments(self)
+        self.comment_schedule = CommentSchedule(self)
         self.dialogues = Dialogues(self)
         self.campaign = Campaign(self)
         self.accounts.campaign = self.campaign
@@ -569,6 +571,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response(200, {
                     **self.app.neurocomments.overview(),
                     "personal": self.app.account_comments.overview(),
+                    "schedule": self.app.comment_schedule.overview(),
                 })
             if path == "/api/working-chats":
                 params = parse_qs(parsed.query)
@@ -688,13 +691,21 @@ class Handler(BaseHTTPRequestHandler):
                 if self.app.client is None:
                     raise ValueError("Бот ещё не подключился к Telegram.")
                 return self.response(200, self.app.neurocomments.add_channel(self.app.client, data, owner))
+            if path == "/api/neurocomments/schedule":
+                topic = comment_field(data, "topic", 100, "Укажи тематику, до 100 символов.")
+                self.app.comment_schedule.start(owner, topic, data.get("accounts"))
+                return self.response(200, {"ok": True})
+            if path == "/api/neurocomments/schedule/stop":
+                self.app.comment_schedule.stop()
+                return self.response(200, {"ok": True})
             if path == "/api/neurocomments/search":
                 topic = comment_field(data, "topic", 100, "Укажи тематику, до 100 символов.")
+                account_ids = self.app.comment_schedule.validate_accounts(data.get("accounts"))
                 channels = find_channels(self.app.accounts, self.app.proxy_gate, topic,
-                                         self.app.neurocomments.record_discussions)
+                                         self.app.neurocomments.record_discussions, account_ids=account_ids)
                 started = None
                 if data.get("start_personal_cycles") is True:
-                    started = self.app.account_comments.enqueue_from_search(channels, owner)
+                    started = self.app.account_comments.enqueue_from_search(channels, owner, account_ids=account_ids)
                 return self.response(200, {"channels": channels, "personal_started": started})
             if path == "/api/neurocomments/account-cycle":
                 channel_id = comment_field(data, "channel_id", 24, "Выбери подключённый канал.")
@@ -826,6 +837,7 @@ def main():
             threading.Thread(target=app.queue_loop, name="queue", daemon=True),
             threading.Thread(target=app.bot_loop, name="telegram", daemon=True),
             threading.Thread(target=app.account_comments.run, name="account-comments", daemon=True),
+            threading.Thread(target=app.comment_schedule.run, name="comment-search", daemon=True),
             threading.Thread(target=app.accounts.start, args=(app.stop,), name="accounts", daemon=True),
             threading.Thread(target=discovery_worker, args=(app,), name="discovery", daemon=True),
         ]
