@@ -52,10 +52,10 @@ def account_configs(folder):
     return records
 
 
-def archive_peer_flood(folder, account_id):
+def archive_peer_flood(folder, account_id, *, restricted=False):
     if not re.fullmatch(r"[1-9]\d{0,15}", account_id):
         raise ValueError("Некорректный ID аккаунта.")
-    archive = folder / "peer-flood"
+    archive = folder / ("telegram-restricted" if restricted else "peer-flood")
     archive.mkdir(mode=0o700, exist_ok=True)
     source = folder / f"{account_id}.json"
     pending = archive / f"{account_id}.pending"
@@ -208,17 +208,26 @@ class Accounts:
                 if me is None or me.bot or str(me.id) != key:
                     self.status(key, "error", "Сеанс недействителен или относится к другому аккаунту.")
                     return
+                if await self.check_frozen(key, client):
+                    return
                 if config.get("source") == "lzt":
                     self.cache_profile_name(key, me)
                 self.identities[key] = me
                 self.clients[key] = client
                 self.status(key, "ready")
                 await client.catch_up()
-                await client.disconnected
+                disconnected = client.disconnected
+                while not stop.is_set():
+                    done, _ = await asyncio.wait((disconnected,), timeout=15 * 60)
+                    if done:
+                        await disconnected
+                        break
+                    if await self.check_frozen(key, client):
+                        return
                 if self.gate and not stop.is_set():
                     self.gate.trip(source="Telegram account session disconnected")
                 self.status(key, "waiting", "Связь прервалась. Подключение будет повторено.")
-            except errors.UserDeactivatedBanError as error:
+            except (errors.UserDeactivatedBanError, errors.FrozenMethodInvalidError) as error:
                 await self.note_restriction(key, error, "connection")
                 self.status(key, "error", "Telegram сообщил, что аккаунт заблокирован.")
                 return
@@ -283,11 +292,27 @@ class Accounts:
     def start(self, stop):
         asyncio.run(self.run(stop))
 
+    async def check_frozen(self, account_id, client):
+        from telethon import functions
+
+        settings = await asyncio.wait_for(client(functions.help.GetAppConfigRequest(hash=0)), timeout=18)
+        fields = getattr(getattr(settings, "config", None), "value", ())
+        if any(field.key == "freeze_since_date" and getattr(field.value, "value", 0) for field in fields):
+            await self.archive_restricted(account_id)
+            return True
+        return False
+
+    async def archive_restricted(self, account_id):
+        await asyncio.to_thread(archive_peer_flood, self.folder, account_id, restricted=True)
+        self.status(account_id, "error", "Telegram заморозил или заблокировал аккаунт.")
+
     async def note_restriction(self, account_id, error, scope):
         kind = type(error).__name__
         if kind == "PeerFloodError":
             await asyncio.to_thread(archive_peer_flood, self.folder, account_id)
             self.status(account_id, "error", "Аккаунт выведен из работы: PEER_FLOOD.")
+        elif kind in {"UserDeactivatedBanError", "FrozenMethodInvalidError"}:
+            await self.archive_restricted(account_id)
         elif self.campaign and kind in {"FloodWaitError", "FloodPremiumWaitError"}:
             await asyncio.to_thread(self.campaign.flood, account_id, getattr(error, "seconds", 0))
         if self.stats is not None:
@@ -519,6 +544,7 @@ class Accounts:
             await self.note_restriction(account_id, error, "group")
             raise TelegramError(f"Telegram ограничил поиск на {error.seconds} сек.", 429, error.seconds) from error
         except errors.FrozenMethodInvalidError as error:
+            await self.note_restriction(account_id, error, "group")
             raise TelegramError("Аккаунт не может выполнять поиск в Telegram.", 403) from error
         except (RuntimeError, TimeoutError) as error:
             if items:

@@ -419,14 +419,18 @@ class Application:
     def notify_archived_account(self, client):
         if PRIMARY_OWNER_ID not in OWNER_IDS:
             return
-        archive = self.accounts.folder / "peer-flood"
-        for pending in sorted(archive.glob("*.pending")):
-            config = json.loads(pending.read_text(encoding="utf-8"))
-            name = str(config.get("name") or pending.stem)[:160]
-            client.call("sendMessage", {"chat_id": PRIMARY_OWNER_ID, "text":
-                f"Аккаунт «{name}» ({pending.stem}) выведен из работы. Telegram вернул PEER_FLOOD."})
-            pending.rename(pending.with_suffix(".archived"))
-            break
+        for directory, reason in (
+            ("telegram-restricted", "Telegram подтвердил заморозку или блокировку."),
+            ("peer-flood", "Telegram вернул PEER_FLOOD."),
+        ):
+            archive = self.accounts.folder / directory
+            for pending in sorted(archive.glob("*.pending")):
+                config = json.loads(pending.read_text(encoding="utf-8"))
+                name = str(config.get("name") or pending.stem)[:160]
+                client.call("sendMessage", {"chat_id": PRIMARY_OWNER_ID, "text":
+                    f"Аккаунт «{name}» выведен из работы. {reason}"})
+                pending.rename(pending.with_suffix(".archived"))
+                return
 
     def bot_loop(self):
         self.connect_bot(recheck=True)
