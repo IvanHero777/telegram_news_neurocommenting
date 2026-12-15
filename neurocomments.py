@@ -7,7 +7,10 @@ import secrets
 import time
 from urllib.parse import urlsplit
 
+import os
+
 from groq_ai import complete_text
+from tools.gemini_draft import GeminiRateLimitError, generate_draft
 
 
 START_PREFIX = "nc_"
@@ -117,10 +120,26 @@ def compose_reply(data_dir, gate, post, *, automatic=False):
             "Если задаёшь вопрос, проверь, что автор ещё не дал на него ответ. "
             "Если данных недостаточно для содержательного ответа, верни только ПРОПУСК."
         )
-    return complete_text(data_dir, gate, [
-        {"role": "system", "content": instructions},
-        {"role": "user", "content": post},
-    ], 400, max_output=500)
+    key = os.environ.get("OUTREACH_GEMINI_API_KEY", "").strip()
+    if not key:
+        raise ValueError("Ключ Gemini для комментариев не настроен.")
+    try:
+        reply = generate_draft(post, key, instructions=instructions, gate=gate)
+    except GeminiRateLimitError:
+        return complete_text(data_dir, gate, [
+            {"role": "system", "content": instructions},
+            {"role": "user", "content": post},
+        ], 400, max_output=500)
+    if not reply or len(reply) > 500:
+        raise ValueError("Gemini не вернул готовый комментарий до 500 символов.")
+    return reply
+
+
+def require_discussion_admin(bot, discussion_id, owner):
+    admins = bot.call("getChatAdministrators", {"chat_id": discussion_id})
+    if not any(member.get("user", {}).get("id") == owner for member in admins):
+        raise ValueError("Требуются права администратора группы обсуждений.")
+
 
 
 class Neurocomments:

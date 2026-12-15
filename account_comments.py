@@ -7,7 +7,7 @@ import time
 
 from campaign_telegram import can_write
 from comment_schedule import SCHEMA as SCHEDULE_SCHEMA
-from neurocomments import compose_reply
+from neurocomments import compose_reply, require_discussion_admin
 from proxy_gate import ProxyBlocked
 from telegram_bot import TelegramError
 
