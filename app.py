@@ -597,6 +597,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.response(200, market.search_telegram(filters))
             if path == "/api/account-stats":
                 overview = self.app.dialogues.overview(self.app.account_stats.overview(self.app.accounts.summary()))
+                removed = {path.stem for path in (self.app.accounts.folder / "removed").glob("*.json")}
+                overview["accounts"] = [item for item in overview["accounts"] if item["account_id"] not in removed]
                 campaign_accounts = self.app.campaign.resting_accounts()
                 for item in overview["accounts"]:
                     work = campaign_accounts.get(item["account_id"], {})
@@ -719,6 +721,11 @@ class Handler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/neurocomments/channel/(-100[0-9]{6,15})/archive", path)
             if match:
                 self.app.neurocomments.archive(int(match[1]))
+                return self.response(200, {"ok": True})
+            match = re.fullmatch(r"/api/account-stats/([1-9][0-9]{0,15})/archive", path)
+            if match:
+                self.app.account_stats.require_purchased(match[1])
+                self.app.accounts.archive_manually(match[1])
                 return self.response(200, {"ok": True})
             match = re.fullmatch(r"/api/account-stats/([1-9][0-9]{0,15})/work", path)
             if match:

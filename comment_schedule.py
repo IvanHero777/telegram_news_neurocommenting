@@ -81,11 +81,7 @@ class CommentSchedule:
             """).fetchone()
             if job is None or job["running"]:
                 return
-            if job["next_at"] is None:
-                con.execute("UPDATE comment_search_runs SET next_at=? WHERE id=?",
-                            (now + random.randint(240, 480), job["id"]))
-                return
-            if job["next_at"] > now:
+            if job["next_at"] is not None and job["next_at"] > now:
                 return
             con.execute("UPDATE comment_search_runs SET next_at=NULL, detail=? WHERE id=?",
                         ("Идёт поиск каналов.", job["id"]))

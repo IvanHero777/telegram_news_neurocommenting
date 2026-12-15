@@ -54,7 +54,7 @@ function commentChannelSearch(channels, cycles, accounts, schedule) {
       <legend>Аккаунты для комментариев</legend>
       ${selectors || '<p class="muted">Подключённых аккаунтов пока нет.</p>'}
     </fieldset>
-    <p class="muted">Запуск на каналах, где ты администратор обсуждения. После завершения циклов поиск повторится через 4–8 минут.</p>
+    <p class="muted">Запуск на каналах, где ты администратор обсуждения. Поиск запускается сразу. Перед попыткой вступления в канал аккаунт ждёт 4–8 минут.</p>
     <div class="actions"><button class="btn primary" value="repeat">Запустить нейрокомментинг</button>
       <button class="btn" value="once">Найти и запустить один раз</button></div>
     ${progress || ""}

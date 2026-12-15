@@ -9,7 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
-ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"
+MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
 
 DRAFT_INSTRUCTIONS = (
@@ -22,14 +22,15 @@ class GeminiRateLimitError(ValueError):
     pass
 
 
-def generate_draft(text, api_key, *, instructions=DRAFT_INSTRUCTIONS, gate=None):
+def generate_draft(text, api_key, *, instructions=DRAFT_INSTRUCTIONS, gate=None, model="gemini-flash-latest"):
+    endpoint = f"{MODELS_URL}/{model}:generateContent"
     payload = {
         "systemInstruction": {"parts": [{"text": instructions}]},
         "contents": [{"parts": [{"text": text}]}],
     }
     body = json.dumps(payload, ensure_ascii=True)
     if gate is None:
-        request = Request(ENDPOINT, data=body.encode(), headers={
+        request = Request(endpoint, data=body.encode(), headers={
             "Content-Type": "application/json", "x-goog-api-key": api_key,
         })
         with urlopen(request, timeout=30) as response:
@@ -48,7 +49,7 @@ def generate_draft(text, api_key, *, instructions=DRAFT_INSTRUCTIONS, gate=None)
             'write-out = "\\n%{http_code}"',
         ]
         try:
-            response = proxy_curl(curl, gate.url, ENDPOINT, 30, options, gate)
+            response = proxy_curl(curl, gate.url, endpoint, 30, options, gate)
             data, _, status = response.stdout.rpartition("\n")
             if not response.returncode and status == "429":
                 raise GeminiRateLimitError("Достигнут лимит Gemini.")

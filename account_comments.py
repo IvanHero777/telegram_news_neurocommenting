@@ -1,5 +1,6 @@
 """Two-reply cycles for personal accounts on administrator-approved discussions."""
 
+import random
 import re
 import secrets
 import sqlite3
@@ -51,7 +52,6 @@ def verify_approval(bot, channel_id, discussion_id, owner):
     channel = bot.call("getChat", {"chat_id": channel_id})
     if channel.get("linked_chat_id") != discussion_id:
         raise ValueError("У канала изменилась привязанная группа обсуждений.")
-
 
 class AccountComments:
     def __init__(self, app):
@@ -302,7 +302,8 @@ class AccountComments:
                 f"joined_{target}": job[f"owns_{target}"], f"requested_{target}": 0, "detail": "",
             })
         elif action == "check":
-            self.update(job, f"join_{target}", **{f"owns_{target}": 1})
+            delay = random.randint(240, 480) if target == "channel" else 0
+            self.update(job, f"join_{target}", delay=delay, **{f"owns_{target}": 1})
         else:
             self.update(job, f"wait_{target}", delay=POLL_INTERVAL,
                         **{f"requested_{target}": 1, "detail": "Ожидаем одобрения заявки."})

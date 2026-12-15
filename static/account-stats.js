@@ -95,7 +95,8 @@ function renderAccountOverview() {
       <button type="button" class="btn small" data-dialogue-account="${e(item.account_id)}"
         data-dialogue-enabled="${item.dialogue_enabled}" aria-pressed="${item.dialogue_enabled}">
         ${item.dialogue_enabled ? "Выключить переписку" : "Включить в переписку"}</button>
-      <button type="button" class="btn small" data-account-details="${e(item.account_id)}">Подробнее</button></div>
+      <button type="button" class="btn small" data-account-details="${e(item.account_id)}">Подробнее</button>
+      ${item.connection !== "missing" ? `<button type="button" class="btn small" data-account-archive="${e(item.account_id)}">Убрать аккаунт</button>` : ""}</div>
   </article>`).join("") || '<p class="muted">Здесь появятся купленные и подключённые аккаунты.</p>';
   select.disabled = !items.length;
   select.innerHTML = items.map((item) => option(item.account_id,
@@ -249,6 +250,16 @@ document.addEventListener("click", (event) => {
       await request("account-stats/" + id + "/dialogue", {enabled: dialogueButton.dataset.dialogueEnabled !== "true"});
       await refreshAccountStats();
     });
+    return;
+  }
+  const archive = event.target.closest("[data-account-archive]");
+  if (archive) {
+    if (window.confirm("Убрать аккаунт из работы и сохранить его сессию в архиве?")) {
+      perform(archive, async () => {
+        await request("account-stats/" + archive.dataset.accountArchive + "/archive", {});
+        await refreshAccountStats();
+      });
+    }
     return;
   }
   const detail = event.target.closest("[data-account-details]");

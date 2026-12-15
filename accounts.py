@@ -454,6 +454,21 @@ class Accounts:
             await self.note_restriction(account_id, error, scope)
             raise TelegramError(f"Telegram отклонил ответ ({type(error).__name__}).", int(error.code or 0)) from error
 
+    def archive_manually(self, account_id):
+        if not re.fullmatch(r"[1-9]\d{0,15}", account_id):
+            raise ValueError("Некорректный ID аккаунта.")
+        archive = self.folder / "removed"
+        archive.mkdir(mode=0o700, exist_ok=True)
+        source = self.folder / f"{account_id}.json"
+        target = archive / source.name
+        try:
+            if target.exists() and source.exists():
+                raise ValueError("В архиве уже есть запись этого аккаунта.")
+            source.rename(target)
+        except FileNotFoundError:
+            if not target.is_file():
+                raise ValueError("Подключённый аккаунт не найден.") from None
+
     def require_active(self, account_id):
         if not (self.folder / f"{account_id}.json").is_file():
             raise TelegramError("Аккаунт выведен из работы.", 409)
