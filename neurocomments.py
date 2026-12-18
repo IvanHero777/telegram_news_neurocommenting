@@ -203,7 +203,6 @@ class Neurocomments:
         discussion = chat.get("linked_chat_id")
         if type(discussion) is not int or discussion >= 0:
             raise ValueError("К каналу не привязана группа обсуждения.")
-        require_discussion_admin(client, discussion, owner)
         approval = "Подтверждено через Telegram"
         with self.store.connect(immediate=True) as con:
             con.execute("""
