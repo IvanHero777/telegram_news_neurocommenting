@@ -53,8 +53,9 @@ def draft_text(data, gate, fields):
     ], 2000)
 
 
-def complete_text(data, gate, messages, max_tokens, *, max_output=MAX_DRAFT, json_output=False):
-    payload = {"model": MODEL, "reasoning_effort": "low",
+def complete_text(data, gate, messages, max_tokens, *, max_output=MAX_DRAFT, json_output=False,
+                  model=MODEL, reasoning_effort="low"):
+    payload = {"model": model, "reasoning_effort": reasoning_effort,
                "max_completion_tokens": max_tokens, "messages": messages}
     if json_output:
         payload["response_format"] = {"type": "json_object"}

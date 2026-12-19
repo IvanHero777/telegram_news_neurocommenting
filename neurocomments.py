@@ -126,7 +126,8 @@ def compose_reply(data_dir, gate, post, *, automatic=False):
     try:
         if not key:
             raise ValueError("Gemini key missing")
-        reply = generate_draft(post, key, instructions=instructions, gate=gate)
+        reply = generate_draft(post, key, instructions=instructions, gate=gate,
+                               model="gemini-3.5-flash")
         if not reply or len(reply) > 500:
             raise ValueError("Invalid Gemini draft")
         return reply
@@ -140,7 +141,7 @@ def compose_reply(data_dir, gate, post, *, automatic=False):
         return complete_text(data_dir, gate, [
             {"role": "system", "content": instructions},
             {"role": "user", "content": post},
-        ], 400, max_output=500)
+        ], 400, max_output=500, model="Qwen/Qwen3.8-27B", reasoning_effort="none")
 
 
 def require_discussion_admin(bot, discussion_id, owner):
