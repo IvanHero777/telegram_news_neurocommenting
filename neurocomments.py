@@ -127,7 +127,7 @@ def compose_reply(data_dir, gate, post, *, automatic=False):
         if not key:
             raise ValueError("Gemini key missing")
         reply = generate_draft(post, key, instructions=instructions, gate=gate,
-                               model="gemini-3.5-flash")
+                               model="gemini-3.5-flash-lite")
         if not reply or len(reply) > 500:
             raise ValueError("Invalid Gemini draft")
         return reply
