@@ -49,7 +49,8 @@ def generate_draft(text, api_key, *, instructions=DRAFT_INSTRUCTIONS, gate=None,
             'write-out = "\\n%{http_code}"',
         ]
         try:
-            response = proxy_curl(curl, gate.url, endpoint, 30, options, gate)
+            response = proxy_curl(curl, gate.url, endpoint, 30, options, gate,
+                                  check_on_timeout=model == "gemini-3.5-flash")
             data, _, status = response.stdout.rpartition("\n")
             if not response.returncode and status == "429":
                 raise GeminiRateLimitError("Достигнут лимит Gemini.")

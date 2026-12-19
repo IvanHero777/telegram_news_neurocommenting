@@ -94,7 +94,7 @@ def credentials(data_dir):
     return token.strip(), proxy.strip()
 
 
-def proxy_curl(curl, proxy, url, timeout, options, gate=None):
+def proxy_curl(curl, proxy, url, timeout, options, gate=None, *, check_on_timeout=False):
     proxy = normalize_proxy(proxy)
     target = urlsplit(url).hostname
     # The proxy and API credentials go to curl through stdin.
@@ -129,7 +129,12 @@ def proxy_curl(curl, proxy, url, timeout, options, gate=None):
                     7: "connect", 28: "timeout", 35: "TLS handshake", 52: "empty response",
                     55: "send", 56: "receive", 67: "authentication", 97: "SOCKS handshake",
                 }.get(process.returncode, "curl exit")
-                gate.trip(source=f"curl {target}: {stage} ({process.returncode})")
+                if check_on_timeout and process.returncode == 28:
+                    # A slow upstream need not mean the SOCKS connection is down.
+                    gate.check()
+                    gate.require()
+                else:
+                    gate.trip(source=f"curl {target}: {stage} ({process.returncode})")
             return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
 
 
