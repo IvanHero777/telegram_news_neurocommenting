@@ -10,7 +10,9 @@ from urllib.parse import urlsplit
 import os
 
 from groq_ai import complete_text
-from tools.gemini_draft import GeminiRateLimitError, generate_draft
+from tools.gemini_draft import generate_draft
+from proxy_gate import ProxyBlocked
+import logging
 
 
 START_PREFIX = "nc_"
@@ -121,18 +123,24 @@ def compose_reply(data_dir, gate, post, *, automatic=False):
             "Если данных недостаточно для содержательного ответа, верни только ПРОПУСК."
         )
     key = os.environ.get("OUTREACH_GEMINI_API_KEY", "").strip()
-    if not key:
-        raise ValueError("Ключ Gemini для комментариев не настроен.")
     try:
+        if not key:
+            raise ValueError("Gemini key missing")
         reply = generate_draft(post, key, instructions=instructions, gate=gate)
-    except GeminiRateLimitError:
+        if not reply or len(reply) > 500:
+            raise ValueError("Invalid Gemini draft")
+        return reply
+    except ProxyBlocked:
+        raise
+    except (ValueError, OSError, TypeError, AttributeError) as error:
+        gate.require()
+        status = re.search(r"HTTP [0-9]{3}", str(error))
+        reason = status.group() if status else type(error).__name__
+        logging.getLogger(__name__).warning("Comment Gemini: %s; trying Groq", reason)
         return complete_text(data_dir, gate, [
             {"role": "system", "content": instructions},
             {"role": "user", "content": post},
         ], 400, max_output=500)
-    if not reply or len(reply) > 500:
-        raise ValueError("Gemini не вернул готовый комментарий до 500 символов.")
-    return reply
 
 
 def require_discussion_admin(bot, discussion_id, owner):
