@@ -146,6 +146,36 @@ class SourcePass:
             await asyncio.gather(self.youtube_task, return_exceptions=True)
 
 
+def recent_publications(messages):
+    """Group newest-first messages into at most three distinct channel posts."""
+    posts = {}
+    for message in messages:
+        if not getattr(message, "post", False) or getattr(message, "action", None):
+            continue
+        album = getattr(message, "grouped_id", None)
+        key = ("album", album) if album else ("post", message.id)
+        if key not in posts and len(posts) == 3:
+            break
+        posts.setdefault(key, []).append(message)
+    return list(posts.values())
+
+
+def open_post(publications):
+    for publication in publications:
+        for message in publication:
+            if getattr(getattr(message, "replies", None), "comments", False):
+                return message
+    return None
+
+
+async def latest_publications(client, channel, messages):
+    posts = recent_publications(messages)
+    if len(messages) >= 8 and (len(posts) < 3 or
+            (posts and getattr(posts[-1][-1], "grouped_id", None))):
+        posts = recent_publications(await client.get_messages(channel, limit=40))
+    return posts
+
+
 async def collect(client, search, items, youtube, *, on_found=None, on_unavailable=None, progress: SourcePass | None = None):
     cfg = search["filters"]
     groups = search["kind"] == "groups"
@@ -255,7 +285,8 @@ async def collect(client, search, items, youtube, *, on_found=None, on_unavailab
                     if minimum and (members is None or members < minimum):
                         misses["size"] += 1
                         continue
-                    recent = [m for m in await client.get_messages(ent, limit=12 if groups else 8)
+                    messages = await client.get_messages(ent, limit=12 if groups else 8)
+                    recent = [m for m in messages
                               if getattr(m, "date", None) and not getattr(m, "action", None)]
                     newest = max((m.date for m in recent), default=None)
                     texts = [" ".join((getattr(m, "message", "") or "").lower().split()) for m in recent]
@@ -269,10 +300,9 @@ async def collect(client, search, items, youtube, *, on_found=None, on_unavailab
                     comments = False
                     if not groups:
                         linked = bool(getattr(full, "linked_chat_id", None))
-                        if recent:
-                            album = getattr(recent[0], "grouped_id", None)
-                            latest = [post for post in recent if getattr(post, "grouped_id", None) == album] if album else recent[:1]
-                            comments = linked and any(getattr(getattr(post, "replies", None), "comments", False) for post in latest)
+                        if linked and recent:
+                            posts = await latest_publications(client, ent, messages)
+                            comments = open_post(posts) is not None
                         if cfg.get("comments_only") and not comments:
                             misses["comments"] += 1
                             if on_unavailable and (not linked or recent):

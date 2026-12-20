@@ -52,6 +52,7 @@ def verify_approval(bot, channel_id, discussion_id, owner):
     channel = bot.call("getChat", {"chat_id": channel_id})
     if channel.get("linked_chat_id") != discussion_id:
         raise ValueError("У канала изменилась привязанная группа обсуждений.")
+    require_discussion_admin(bot, discussion_id, owner)
 
 
 class AccountComments:
@@ -416,10 +417,22 @@ async def perform_account_comment(client, job):
     if reason:
         raise TelegramError(reason, 409, max(POLL_INTERVAL, int(allowed_at - time.time())))
     if phase == "first_post":
-        post = next((post for post in await client.get_messages(channel, limit=10)
-                     if isinstance(post, types.Message) and post.post), None)
-        if post is None:
+        from comment_sources import latest_publications, open_post
+
+        messages = await client.get_messages(channel, limit=10)
+        publications = await latest_publications(client, channel, messages)
+        if not publications:
             return {}
+        post = open_post(publications)
+        if post is None:
+            raise ValueError("У последних публикаций нет открытого обсуждения.")
+        newest = publications[0][0]
+        text = post.raw_text
+        if not text and post.grouped_id:
+            text = next((m.raw_text for group in publications for m in group
+                         if m.grouped_id == post.grouped_id and m.raw_text), "")
+        return {"post_id": post.id, "cursor": newest.id,
+                "album": newest.grouped_id or 0, "text": text or ""}
     elif phase == "second_post":
         posts = set()
         async for message in client.iter_messages(channel, min_id=job["first_cursor"], reverse=True):
