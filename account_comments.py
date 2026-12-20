@@ -291,9 +291,14 @@ class AccountComments:
                 self.finish(job, "failed", "У выбранного поста нет текста для ответа.")
                 return
             reply = compose_reply(self.app.data, self.app.proxy_gate, context, automatic=True)
-            if reply.upper().rstrip(".! ") == "ПРОПУСК" or re.search(
-                    r"https?://|@\w+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", reply, re.I):
-                self.finish(job, "failed", "Модель не предложила подходящий комментарий.")
+            if reply.upper().rstrip(".! ") == "ПРОПУСК":
+                self.finish(job, "failed", "Модель вернула ПРОПУСК. Комментарий не отправлен.")
+                return
+            if re.search(r"@\w+", reply):
+                self.finish(job, "failed", "Ответ содержал @упоминание. Комментарий не отправлен.")
+                return
+            if re.search(r"https?://|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b", reply, re.I):
+                self.finish(job, "failed", "Ответ содержал ссылку или домен. Комментарий не отправлен.")
                 return
             cursor = result["cursor"] if phase == "first_post" else job["first_cursor"]
             album = result["album"] if phase == "first_post" else job["first_album"]

@@ -88,7 +88,7 @@ class CommentSchedule:
                     (SELECT count(*) FROM comment_search_run_cycles WHERE run_id=r.id) AS assigned
                 FROM comment_search_runs r WHERE active=1
             """).fetchone()
-            if job is None or job["running"]:
+            if job is None:
                 return
             if job["next_at"] is not None and job["next_at"] > now:
                 return
@@ -102,24 +102,44 @@ class CommentSchedule:
 
         def record(available, unavailable):
             closed.extend(dict(item, reason="Обсуждение недоступно") for item in unavailable)
-            self.app.neurocomments.record_discussions(available, closed)
+            if not job["running"]:
+                self.app.neurocomments.record_discussions(available, closed)
 
         try:
             channels = find_channels(
                 self.app.accounts, self.app.proxy_gate, job["topic"],
                 record, refresh=True, account_ids=accounts, report=report,
             )
-            started = self.app.account_comments.enqueue_from_search(
-                channels, job["owner"], account_ids=accounts, run_id=job_id, offset=job["assigned"],
-            )
-            detail = f"Найдено каналов: {len(channels)}. Запущено циклов: {started}."
+            if job["running"]:
+                with self.store.connect() as con:
+                    phases = {str(row["channel_id"]): row["active"] for row in con.execute("""
+                        SELECT channel_id, MAX(phase <> 'done') AS active
+                        FROM comment_account_cycles GROUP BY channel_id
+                    """)}
+                    archived = {str(row["chat_id"]) for row in con.execute(
+                        "SELECT chat_id FROM comment_channels WHERE archived=1")}
+                for channel in channels:
+                    key = str(channel["chat_id"])
+                    if phases.get(key):
+                        channel["reason"] = "В работе"
+                    elif key in archived:
+                        channel["reason"] = "В архиве"
+                    elif key in phases:
+                        channel["reason"] = "Уже есть в истории"
+                    else:
+                        channel["reason"] = "Найден при фоновом поиске"
+                detail = f"Фоновый поиск: {len(channels)} каналов. Пока идут циклы, новые результаты только для просмотра."
+            else:
+                started = self.app.account_comments.enqueue_from_search(
+                    channels, job["owner"], account_ids=accounts, run_id=job_id, offset=job["assigned"],
+                )
+                detail = f"Найдено каналов: {len(channels)}. Запущено циклов: {started}."
             if closed:
                 detail += f" Без обсуждения: {len(closed)}."
             if channels and all(ch.get("reason") == "Уже есть в истории" for ch in channels):
                 detail += " Все найденные каналы уже есть в истории."
             retry_after = 0
         except (ValueError, TelegramError, OSError) as error:
-            started = 0
             detail = str(error)[:250]
             retry_after = getattr(error, "retry_after", 0) or 0
         if report.get("warning"):
@@ -127,7 +147,7 @@ class CommentSchedule:
         results = [{k: item.get(k) for k in ("chat_id", "title", "username", "members", "reason")}
                    for item in channels + closed]
         finished = time.time()
-        next_at = None if started else finished + max(retry_after, random.randint(240, 480))
+        next_at = finished + max(retry_after, random.randint(240, 480))
         with self.store.connect(immediate=True) as con:
             con.execute("""INSERT OR REPLACE INTO comment_search_report(run_id, finished_at, results)
                            SELECT id, ?, ? FROM comment_search_runs WHERE id=? AND active=1""",
