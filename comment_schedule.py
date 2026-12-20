@@ -92,10 +92,17 @@ class CommentSchedule:
                 return
             if job["next_at"] is not None and job["next_at"] > now:
                 return
+            accounts = json.loads(job["accounts"]) if job["accounts"] is not None else None
+            if job["running"] and not any(
+                a["status"] == "ready" and (accounts is None or a["id"] in accounts)
+                for a in self.app.accounts.summary()
+            ):
+                con.execute("UPDATE comment_search_runs SET next_at=?, detail=? WHERE id=?",
+                            (now + 15, "Ожидаем подключения аккаунтов для фонового поиска.", job["id"]))
+                return
             con.execute("UPDATE comment_search_runs SET next_at=NULL, detail=? WHERE id=?",
                         ("Идёт поиск каналов.", job["id"]))
         job_id = job["id"]
-        accounts = json.loads(job["accounts"]) if job["accounts"] is not None else None
         channels = []
         closed = []
         report = {}
