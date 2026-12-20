@@ -562,6 +562,9 @@ class Accounts:
             await self.note_restriction(account_id, error, "group")
             raise TelegramError("Аккаунт не может выполнять поиск в Telegram.", 403) from error
         except (RuntimeError, TimeoutError) as error:
+            if "report" in search:
+                search["report"]["warning"] = ("Проверка заняла 70 секунд. Результаты могут быть неполными."
+                                              if isinstance(error, TimeoutError) else "Проверка прервалась. Возможна неполная выдача.")
             if items:
                 return
             raise ValueError("Поиск каналов временно недоступен. Попробуй позже.") from error

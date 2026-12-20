@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS comment_search_runs (
     next_at REAL,
     detail TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS comment_search_report (
+    run_id INTEGER PRIMARY KEY REFERENCES comment_search_runs(id) ON DELETE CASCADE,
+    finished_at REAL NOT NULL,
+    results TEXT NOT NULL
+);
 CREATE UNIQUE INDEX IF NOT EXISTS comment_search_one_active
     ON comment_search_runs(active) WHERE active=1;
 CREATE TABLE IF NOT EXISTS comment_search_run_cycles (
@@ -64,9 +69,13 @@ class CommentSchedule:
     def overview(self):
         with self.store.connect() as con:
             row = con.execute("""
-                SELECT topic, next_at, detail, accounts FROM comment_search_runs WHERE active=1
+                SELECT topic, next_at, detail, accounts, finished_at, results
+                FROM comment_search_runs LEFT JOIN comment_search_report ON run_id=id WHERE active=1
             """).fetchone()
-        return dict(row, accounts=json.loads(row["accounts"]) if row["accounts"] is not None else None) if row else None
+        if row is None:
+            return None
+        return dict(row, accounts=json.loads(row["accounts"] or "null"),
+                    results=json.loads(row["results"] or "[]"))
 
     def tick(self):
         now = time.time()
@@ -87,22 +96,42 @@ class CommentSchedule:
                         ("Идёт поиск каналов.", job["id"]))
         job_id = job["id"]
         accounts = json.loads(job["accounts"]) if job["accounts"] is not None else None
+        channels = []
+        closed = []
+        report = {}
+
+        def record(available, unavailable):
+            closed.extend(dict(item, reason="Обсуждение недоступно") for item in unavailable)
+            self.app.neurocomments.record_discussions(available, closed)
+
         try:
             channels = find_channels(
                 self.app.accounts, self.app.proxy_gate, job["topic"],
-                self.app.neurocomments.record_discussions, refresh=True, account_ids=accounts,
+                record, refresh=True, account_ids=accounts, report=report,
             )
             started = self.app.account_comments.enqueue_from_search(
                 channels, job["owner"], account_ids=accounts, run_id=job_id, offset=job["assigned"],
             )
             detail = f"Найдено каналов: {len(channels)}. Запущено циклов: {started}."
+            if closed:
+                detail += f" Без обсуждения: {len(closed)}."
+            if channels and all(ch.get("reason") == "Уже есть в истории" for ch in channels):
+                detail += " Все найденные каналы уже есть в истории."
             retry_after = 0
         except (ValueError, TelegramError, OSError) as error:
             started = 0
             detail = str(error)[:250]
             retry_after = getattr(error, "retry_after", 0) or 0
-        next_at = None if started else time.time() + max(retry_after, random.randint(240, 480))
+        if report.get("warning"):
+            detail += " " + report["warning"]
+        results = [{k: item.get(k) for k in ("chat_id", "title", "username", "members", "reason")}
+                   for item in channels + closed]
+        finished = time.time()
+        next_at = None if started else finished + max(retry_after, random.randint(240, 480))
         with self.store.connect(immediate=True) as con:
+            con.execute("""INSERT OR REPLACE INTO comment_search_report(run_id, finished_at, results)
+                           SELECT id, ?, ? FROM comment_search_runs WHERE id=? AND active=1""",
+                        (finished, json.dumps(results, ensure_ascii=False), job_id))
             con.execute("UPDATE comment_search_runs SET next_at=?, detail=? WHERE id=? AND active=1",
                         (next_at, detail, job_id))
 

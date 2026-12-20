@@ -12,7 +12,7 @@ _lock = threading.Lock()
 _cache = {}
 
 
-def find_channels(accounts, gate, topic, record_discussions, *, refresh=False, account_ids=None):
+def find_channels(accounts, gate, topic, record_discussions, *, refresh=False, account_ids=None, report=None):
     direct = sorted(handles(topic) | set(re.findall(r"@([A-Za-z][A-Za-z0-9_]{3,31})\b", topic)))[:1]
     if len(topic.strip()) < 3:
         raise ValueError("Укажи тематику канала или его @username.")
@@ -21,7 +21,7 @@ def find_channels(accounts, gate, topic, record_discussions, *, refresh=False, a
     with _lock:
         cached = _cache.get(key)
     if not refresh and cached and cached[0] > time.monotonic():
-        return cached[1]
+        return [dict(channel) for channel in cached[1]]
 
     def youtube_lookup(queries):
         if direct:
@@ -49,6 +49,8 @@ def find_channels(accounts, gate, topic, record_discussions, *, refresh=False, a
         "keywords": topic, "source_days": 0 if direct else 30, "comments_only": True,
         "direct": direct[0] if direct else None,
     }}
+    if report is not None:
+        search["report"] = report
     accounts.search_comment_sources(search, items, youtube, closed, account_ids=account_ids)
     gate.require()
     channels = [dict(item, title=item["name"]) for item in items.values()]
@@ -57,5 +59,5 @@ def find_channels(accounts, gate, topic, record_discussions, *, refresh=False, a
         with _lock:
             if len(_cache) >= 64:
                 _cache.pop(next(iter(_cache)))
-            _cache[key] = time.monotonic() + 300, channels
+            _cache[key] = time.monotonic() + 300, [dict(channel) for channel in channels]
     return channels

@@ -109,6 +109,9 @@ class AccountComments:
             accounts = [account for account in account_ids if account in accounts]
         bot = self.app.client
         if not accounts or bot is None or type(owner) is not int or owner <= 0:
+            for channel in channels:
+                channel["reason"] = ("Нет готовых аккаунтов" if not accounts else
+                                     "Бот подключается" if bot is None else "Не определён пользователь")
             return 0
         with self.store.connect() as con:
             registered = {row["chat_id"]: row for row in con.execute("""
@@ -121,10 +124,12 @@ class AccountComments:
         for channel in channels:
             channel_id = int(channel["chat_id"])
             if channel_id in seen:
+                channel["reason"] = "Повтор в выдаче"
                 continue
             seen.add(channel_id)
             saved = registered.get(channel_id)
             if saved and (saved["archived"] or saved["used"]):
+                channel["reason"] = "В архиве" if saved["archived"] else "Уже есть в истории"
                 continue
             if run_id is not None and not self.search_run_active(run_id):
                 break
@@ -136,12 +141,14 @@ class AccountComments:
                 self.start(owner, channel_id, accounts[(offset + started) % len(accounts)],
                            from_search=True, run_id=run_id)
             except (ValueError, TelegramError) as error:
+                channel["reason"] = str(error)[:200]
                 self.store.event("account_comments", f"Цикл поиска для канала {channel_id}: {error}")
                 if isinstance(error, TelegramError) and error.retry_after:
                     if not started:
                         raise
                     break
                 continue
+            channel["reason"] = "Цикл запущен"
             started += 1
         if started:
             self.store.event("account_comments", f"Автозапуск: {started} циклов из поиска.")

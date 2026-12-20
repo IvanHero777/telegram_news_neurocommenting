@@ -20,16 +20,17 @@ async function neurocommentsView() {
 }
 
 function commentChannelSearch(channels, cycles, accounts, schedule) {
-  const {topic, results, started} = commentSearch;
+  const {topic, started} = commentSearch;
+  const results = schedule ? schedule.results : commentSearch.results;
   const connected = new Map(channels.map((channel) => [channel.chat_id, channel]));
   const outcomes = new Map(cycles.map((cycle) => [cycle.channel_id, "Уже использован"]));
   const active = cycles.filter((cycle) => cycle.phase !== "done");
   for (const cycle of active) outcomes.set(cycle.channel_id, "В работе");
   const found = (results || []).map((channel) => `<tr>
     <td>${commentChannelLink(channel)}</td>
-    <td>${fmt(channel.members)}</td>
-    <td>${badge(outcomes.get(channel.chat_id) ||
-      (connected.get(channel.chat_id)?.archived ? "В архиве" : "Без запуска"))}</td>
+    <td>${channel.members == null ? "—" : fmt(channel.members)}</td>
+    <td>${e(channel.reason || outcomes.get(channel.chat_id) ||
+      (connected.get(channel.chat_id)?.archived ? "В архиве" : "Не обработан"))}</td>
     </tr>`).join("");
   const progress = results && `
     <p role="status">${results.length
@@ -63,9 +64,11 @@ function commentChannelSearch(channels, cycles, accounts, schedule) {
     ${progress || ""}
   </form>`;
   return `${form}
-  ${found ? `<section class="card stack"><h2>Найденные каналы</h2>
+  ${found || schedule?.finished_at ? `<section class="card stack"><h2>Последний поиск</h2>
+    ${schedule?.finished_at ? `<p class="muted">Завершён ${e(when(schedule.finished_at))}</p>` : ""}
+    ${found ? `
     <div class="table-scroll"><table><thead><tr><th>Канал</th><th>Подписчики</th><th>Статус</th></tr></thead>
-    <tbody>${found}</tbody></table></div></section>` : ""}
+    <tbody>${found}</tbody></table></div>` : "<p>Каналов для показа нет.</p>"}</section>` : ""}
   <section class="card stack"><h2>В работе</h2>
     ${active.length ? commentCycleTable(active) : '<p class="muted">Активных циклов пока нет.</p>'}
     <div class="actions"><button class="btn" type="button" data-comment-refresh>Обновить</button></div>
@@ -128,6 +131,9 @@ function personalCycleStatus(cycle) {
     cancelled: "Цикл остановлен", uncertain: "Отправка не подтверждена",
     exit_unconfirmed: "Выход не подтверждён", failed: "Цикл остановлен с ошибкой"};
   if (cycle.phase === "done") return outcomes[cycle.outcome] || "Завершён";
+  if (cycle.phase === "join_channel" && cycle.next_at > Date.now() / 1000) {
+    return "Вступление запланировано на " + when(cycle.next_at);
+  }
   if (["wait_channel", "wait_discussion", "first_post"].includes(cycle.phase)) {
     return phases[cycle.phase] + " до " + when(cycle.expires_at);
   }
