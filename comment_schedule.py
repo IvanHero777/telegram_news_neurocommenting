@@ -82,9 +82,6 @@ class CommentSchedule:
         with self.store.connect(immediate=True) as con:
             job = con.execute("""
                 SELECT r.*,
-                    EXISTS (SELECT 1 FROM comment_search_run_cycles l
-                            JOIN comment_account_cycles c USING (account_id, channel_id)
-                            WHERE l.run_id=r.id AND c.phase<>'done') AS running,
                     (SELECT count(*) FROM comment_search_run_cycles WHERE run_id=r.id) AS assigned
                 FROM comment_search_runs r WHERE active=1
             """).fetchone()
@@ -93,12 +90,12 @@ class CommentSchedule:
             if job["next_at"] is not None and job["next_at"] > now:
                 return
             accounts = json.loads(job["accounts"]) if job["accounts"] is not None else None
-            if job["running"] and not any(
+            if not any(
                 a["status"] == "ready" and (accounts is None or a["id"] in accounts)
                 for a in self.app.accounts.summary()
             ):
                 con.execute("UPDATE comment_search_runs SET next_at=?, detail=? WHERE id=?",
-                            (now + 15, "Ожидаем подключения аккаунтов для фонового поиска.", job["id"]))
+                            (now + 15, "Ожидаем подключения аккаунтов для поиска.", job["id"]))
                 return
             con.execute("UPDATE comment_search_runs SET next_at=NULL, detail=? WHERE id=?",
                         ("Идёт поиск каналов.", job["id"]))
@@ -109,38 +106,18 @@ class CommentSchedule:
 
         def record(available, unavailable):
             closed.extend(dict(item, reason="Обсуждение недоступно") for item in unavailable)
-            if not job["running"]:
-                self.app.neurocomments.record_discussions(available, closed)
+            self.app.neurocomments.record_discussions(available, closed)
 
         try:
             channels = find_channels(
                 self.app.accounts, self.app.proxy_gate, job["topic"],
                 record, refresh=True, account_ids=accounts, report=report,
             )
-            if job["running"]:
-                with self.store.connect() as con:
-                    phases = {str(row["channel_id"]): row["active"] for row in con.execute("""
-                        SELECT channel_id, MAX(phase <> 'done') AS active
-                        FROM comment_account_cycles GROUP BY channel_id
-                    """)}
-                    archived = {str(row["chat_id"]) for row in con.execute(
-                        "SELECT chat_id FROM comment_channels WHERE archived=1")}
-                for channel in channels:
-                    key = str(channel["chat_id"])
-                    if phases.get(key):
-                        channel["reason"] = "В работе"
-                    elif key in archived:
-                        channel["reason"] = "В архиве"
-                    elif key in phases:
-                        channel["reason"] = "Уже есть в истории"
-                    else:
-                        channel["reason"] = "Найден при фоновом поиске"
-                detail = f"Фоновый поиск: {len(channels)} каналов. Пока идут циклы, новые результаты только для просмотра."
-            else:
-                started = self.app.account_comments.enqueue_from_search(
-                    channels, job["owner"], account_ids=accounts, run_id=job_id, offset=job["assigned"],
-                )
-                detail = f"Найдено каналов: {len(channels)}. Запущено циклов: {started}."
+            started = self.app.account_comments.enqueue_from_search(
+                channels, job["owner"], account_ids=accounts, run_id=job_id, offset=job["assigned"],
+            )
+            active = sum(ch.get("reason") == "В работе" for ch in channels)
+            detail = f"Найдено каналов: {len(channels)}. Уже в работе: {active}. Новых циклов: {started}."
             if closed:
                 detail += f" Без обсуждения: {len(closed)}."
             if channels and all(ch.get("reason") == "Уже есть в истории" for ch in channels):

@@ -52,7 +52,7 @@ def verify_approval(bot, channel_id, discussion_id, owner):
     channel = bot.call("getChat", {"chat_id": channel_id})
     if channel.get("linked_chat_id") != discussion_id:
         raise ValueError("У канала изменилась привязанная группа обсуждений.")
-
+    require_discussion_admin(bot, discussion_id, owner)
 
 
 class AccountComments:
@@ -117,7 +117,8 @@ class AccountComments:
         with self.store.connect() as con:
             registered = {row["chat_id"]: row for row in con.execute("""
                 SELECT c.chat_id, c.archived, c.approval,
-                    EXISTS (SELECT 1 FROM comment_account_cycles r WHERE r.channel_id=c.chat_id) AS used
+                    (SELECT MAX(r.phase <> 'done') FROM comment_account_cycles r
+                     WHERE r.channel_id=c.chat_id) AS active
                 FROM comment_channels c
             """)}
         started = 0
@@ -129,7 +130,10 @@ class AccountComments:
                 continue
             seen.add(channel_id)
             saved = registered.get(channel_id)
-            if saved and (saved["archived"] or saved["used"]):
+            if saved and saved["active"]:
+                channel["reason"] = "В работе"
+                continue
+            if saved and (saved["archived"] or saved["active"] is not None):
                 channel["reason"] = "В архиве" if saved["archived"] else "Уже есть в истории"
                 continue
             if run_id is not None and not self.search_run_active(run_id):
